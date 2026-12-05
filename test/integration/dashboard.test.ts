@@ -151,6 +151,20 @@ describe('dashboard', () => {
     expect(html).toContain('&lt;b&gt;Evil&lt;/b&gt;');
   });
 
+  it("lets real browsers log in (no 'no-referrer' policy, which makes them send Origin: null)", async () => {
+    const sim = newSim();
+    const page = await get(sim, '/dashboard/login');
+    expect(page.headers.get('referrer-policy')).toBe('same-origin');
+    const res = await sim.request(
+      new Request(`${BASE}/dashboard/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'null' },
+        body: 'password=staff-password-123',
+      }),
+    );
+    expect(res.status).toBe(403); // an opaque origin is still refused
+  });
+
   it('logs out', async () => {
     const sim = newSim();
     const cookie = (await login(sim, 'staff-password-123'))!;

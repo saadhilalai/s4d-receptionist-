@@ -19,7 +19,9 @@ const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  // Not "no-referrer": with it, browsers send "Origin: null" on form posts and our same-site check
+  // (rightly) rejects them, so nobody could log in. "same-origin" still never leaks links to other sites.
+  'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 

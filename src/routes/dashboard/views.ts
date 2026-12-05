@@ -17,8 +17,8 @@ header .brand{font-weight:700}header .who{color:var(--muted);font-size:13px}main
 .stat b{display:block;font-size:22px}.stat span{color:var(--muted);font-size:12px}
 .filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);text-decoration:none;color:var(--ink);font-size:13px}
 .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-.list{display:flex;flex-direction:column;gap:8px}.row{display:grid;grid-template-columns:150px 1fr auto;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;text-decoration:none;color:inherit}
-.row:hover{border-color:#b8c2cf}.row.urgent{border-left:4px solid var(--red)}.when{color:var(--muted);font-size:13px}.caller{font-weight:600}.need{color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list{display:flex;flex-direction:column;gap:8px}.row{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;text-decoration:none;color:inherit}
+.row:hover{border-color:#b8c2cf}.info{min-width:0}.row.urgent{border-left:4px solid var(--red)}.when{color:var(--muted);font-size:13px}.caller{font-weight:600}.need{color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badges{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.b{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
 .b-missed{background:var(--amber-bg);color:var(--amber)}.b-ai{background:var(--blue-bg);color:var(--brand)}.b-owner{background:#eef0f3;color:var(--muted)}
 .b-urgent{background:var(--red-bg);color:var(--red)}.b-new{background:#eef0f3;color:var(--ink)}.b-called_back{background:var(--blue-bg);color:var(--brand)}.b-booked{background:var(--green-bg);color:var(--green)}
@@ -31,7 +31,7 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:8px 12px;margin:0}dt{color:v
 .msg.assistant,.msg.out{background:#eef0f3;align-self:flex-start}.msg.caller,.msg.in{background:var(--blue-bg);align-self:flex-end}
 .empty{color:var(--muted);text-align:center;padding:32px}.login{max-width:360px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px}
 input[type=password]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;margin:8px 0 12px}.err{color:var(--red);font-size:14px}
-@media (max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:1fr;gap:4px}.badges{justify-content:flex-start}dl{grid-template-columns:1fr}dt{font-size:12px;margin-top:6px}}
+@media (max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:minmax(0,1fr);gap:4px}.badges{justify-content:flex-start}dl{grid-template-columns:1fr}dt{font-size:12px;margin-top:6px}}
 `;
 
 export function page(title: string, body: string, opts: { testMode: boolean; header?: string }): string {
@@ -121,7 +121,7 @@ export function listPage(opts: {
           const need = c.need ?? (c.outcome === 'missed' && c.missedReason ? MISSED_REASON_TEXT[c.missedReason] : '');
           return `<a class="row${c.urgency !== 'none' ? ' urgent' : ''}" href="/dashboard/calls/${esc(c.id)}">
 <div class="when">${esc(formatLocal(c.startedAt, tz))}${opts.showClient && client ? `<br>${esc(client.businessName)}` : ''}</div>
-<div><div class="caller">${esc(who)} <span class="when">[${esc(c.ref)}]</span></div><div class="need">${esc(need ?? '')}</div></div>
+<div class="info"><div class="caller">${esc(who)} <span class="when">[${esc(c.ref)}]</span></div><div class="need">${esc(need ?? '')}</div></div>
 <div class="badges">${urgentBadge(c)}${outcomeBadge(c)}${statusBadge(c)}</div></a>`;
         })
         .join('')
