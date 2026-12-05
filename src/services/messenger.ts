@@ -139,6 +139,11 @@ export class Messenger {
     }
   }
 
+  /** False while live texting is on but this client's texting registration isn't set up (texts are held). */
+  canText(client: ClientConfig): boolean {
+    return !(this.deps.sms.live && !client.phone.messagingServiceSid);
+  }
+
   isOwner(client: ClientConfig, number: string): boolean {
     return samePhone(number, client.owner.cellPhone);
   }
@@ -150,7 +155,7 @@ export class Messenger {
     record?: (sid: string | null, delivery: string) => Promise<void>,
   ): Promise<SendOutcome> {
     // Rule 5: no live texts for a client whose texting registration isn't set up yet.
-    if (this.deps.sms.live && !client.phone.messagingServiceSid) {
+    if (!this.canText(client)) {
       this.deps.log.warn('sms_held_not_registered', { client_id: client.id });
       await record?.(null, 'not sent: texting registration pending');
       return { ok: false, reason: 'not_registered' };

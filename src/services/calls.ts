@@ -151,11 +151,20 @@ export class CallService {
     return this.connectAi(call, client);
   }
 
+  /** Whether a missed-call text will really reach this caller, so we only promise one when it will. */
+  private async willTextBack(client: ClientConfig, call: CallRecord): Promise<boolean> {
+    const { messenger, store, clock } = this.d;
+    if (!client.textBack.enabled || !call.callerNumber || !messenger.canText(client)) return false;
+    if (await messenger.isOptedOut(client.id, call.callerNumber)) return false;
+    const last = await store.lastTextbackTo(client.id, call.callerNumber);
+    return !(last && clock.now().getTime() - new Date(last.createdAt).getTime() < TEXTBACK_COOLDOWN_HOURS * 3_600_000);
+  }
+
   private async connectAi(call: CallRecord, client: ClientConfig): Promise<string> {
     const { store, log } = this.d;
-    const willText = client.textBack.enabled && Boolean(call.callerNumber);
 
     if (!client.ai.enabled) {
+      const willText = await this.willTextBack(client, call);
       this.background('missed_no_ai', () => this.handleMissed(call.id, 'no_answer'));
       return twiml.response(
         twiml.say(
@@ -188,6 +197,8 @@ export class CallService {
     } catch (e) {
       // The AI company is down or misconfigured: fall back to a missed call + text-back.
       log.error('ai_connect_failed', { client_id: client.id, call_id: call.id, provider: adapter.name, error: String(e) });
+      // Decide what to say BEFORE the text-back goes out, or it would count as "recently texted".
+      const willText = await this.willTextBack(client, call).catch(() => false);
       this.background('missed_ai_down', () => this.handleMissed(call.id, 'ai_unavailable'));
       return twiml.response(
         twiml.say(

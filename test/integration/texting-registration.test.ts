@@ -70,6 +70,26 @@ describe('texting registration gate (live texting)', () => {
     expect(sim.ownerEmails()).toHaveLength(1); // just the summary
   });
 
+  it("doesn't promise callers a text that can't be sent (AI down, texting not registered)", async () => {
+    const held = new Simulator({ clients: [demo], smsLive: true });
+    const a = await held.call({ from: CALLER, aiDown: true });
+    expect(a.firstTwiml).not.toContain('text you');
+    expect(a.firstTwiml).toContain('Please call back shortly.');
+
+    const ok = new Simulator({ clients: [registered], smsLive: true });
+    const b = await ok.call({ from: CALLER, aiDown: true });
+    expect(b.firstTwiml).toContain('We&apos;ll text you in just a moment');
+    expect(ok.textsTo(CALLER)).toHaveLength(1);
+  });
+
+  it("doesn't promise a text to a caller who opted out", async () => {
+    const sim = new Simulator({ clients: [registered], smsLive: true });
+    await sim.app.services().messenger.optOut(registered.id, CALLER);
+    const run = await sim.call({ from: CALLER, aiDown: true });
+    expect(run.firstTwiml).toContain('Please call back shortly.');
+    expect(sim.textsTo(CALLER)).toHaveLength(0);
+  });
+
   it('the health check lists clients still waiting for registration', async () => {
     const other: ClientConfig = { ...registered, id: 'other-hvac', phone: { ...registered.phone, twilioNumber: '+17135550170' } };
     // TEST_MODE off + SMS_MODE live (the simulator still only logs texts).
