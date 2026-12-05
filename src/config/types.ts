@@ -40,6 +40,12 @@ export interface ClientInput {
      * (then every call that reaches us is already a missed call).
      */
     ringOwnerFirst?: { enabled: boolean; ringSeconds?: number };
+    /**
+     * Optional: this client's Twilio Messaging Service (starts with MG). Add it once the client's
+     * texting registration (A2P 10DLC) is approved. Each client is its own registered business,
+     * so each gets its own Messaging Service. See SETUP.md.
+     */
+    messagingServiceSid?: string;
   };
 
   owner: {
@@ -137,6 +143,7 @@ export interface ClientConfig extends Omit<ClientInput, 'active' | 'timeZone' | 
     twilioNumber: string;
     businessNumber: string;
     ringOwnerFirst: { enabled: boolean; ringSeconds: number };
+    messagingServiceSid?: string;
   };
   owner: {
     name: string;

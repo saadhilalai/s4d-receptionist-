@@ -25,6 +25,8 @@ export default defineClient({
     // Ring the owner's cell for 20 seconds before the assistant picks up?
     // Leave false if they use "forward when busy / no answer" with their phone company.
     ringOwnerFirst: { enabled: false, ringSeconds: 20 },
+    // After their texting registration (A2P 10DLC) is approved, paste their Messaging Service id:
+    // messagingServiceSid: 'MGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
   },
 
   owner: {

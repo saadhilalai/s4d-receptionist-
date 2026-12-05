@@ -35,6 +35,7 @@ export function defineClient(input: ClientInput): ClientConfig {
         enabled: input.phone.ringOwnerFirst?.enabled ?? false,
         ringSeconds: input.phone.ringOwnerFirst?.ringSeconds ?? 20,
       },
+      messagingServiceSid: input.phone.messagingServiceSid?.trim() || undefined,
     },
     owner: {
       ...input.owner,
@@ -88,6 +89,8 @@ export function validateClient(c: ClientConfig): string[] {
     p('phone.twilioNumber and phone.businessNumber must be different');
   const rs = c.phone.ringOwnerFirst.ringSeconds;
   if (rs < 5 || rs > 60) p('phone.ringOwnerFirst.ringSeconds must be between 5 and 60');
+  if (c.phone.messagingServiceSid !== undefined && !/^MG[0-9a-fA-F]{32}$/.test(c.phone.messagingServiceSid))
+    p('phone.messagingServiceSid must look like MG followed by 32 letters/numbers (copy it from Twilio)');
 
   if (!c.owner.name.trim()) p('owner.name is empty');
   if (!toE164(c.owner.cellPhone)) p(`owner.cellPhone "${c.owner.cellPhone}" is not a valid US number`);

@@ -14,7 +14,7 @@ export interface Settings {
   smsMode: 'log' | 'live';
   emailMode: 'log' | 'live';
   retentionDays: number;
-  twilio: { accountSid: string; authToken: string; messagingServiceSid?: string };
+  twilio: { accountSid: string; authToken: string };
   voiceWebhookToken: string;
   retell: { apiKey: string; agentId: string };
   vapi: { apiKey: string; sipUri: string; assistantId: string; webhookSecret: string };
@@ -74,7 +74,6 @@ export function loadSettings(env: Env, clientIds: string[] = []): Settings {
     twilio: {
       accountSid: str(env, 'TWILIO_ACCOUNT_SID'),
       authToken,
-      messagingServiceSid: str(env, 'TWILIO_MESSAGING_SERVICE_SID') || undefined,
     },
     voiceWebhookToken: str(env, 'VOICE_WEBHOOK_TOKEN') || (testMode ? 'test-webhook-token' : ''),
     retell: { apiKey: str(env, 'RETELL_API_KEY'), agentId: str(env, 'RETELL_AGENT_ID') },

@@ -3,8 +3,6 @@ import { type OutgoingSms, type SmsGateway, SmsSendError, type SmsSendResult } f
 export interface TwilioSmsOptions {
   accountSid: string;
   authToken: string;
-  /** If set, texts go through the Messaging Service (needed for A2P 10DLC registered sending). */
-  messagingServiceSid?: string;
   fetch?: typeof fetch;
 }
 
@@ -20,9 +18,10 @@ export class TwilioSms implements SmsGateway {
 
   async send(msg: OutgoingSms): Promise<SmsSendResult> {
     const form = new URLSearchParams({ To: msg.to, Body: msg.body });
-    // With a Messaging Service, Twilio picks the sender from the service's number pool;
-    // "From" still pins it to this client's number so replies come back to the right business.
-    if (this.opts.messagingServiceSid) form.set('MessagingServiceSid', this.opts.messagingServiceSid);
+    // Each client is its own registered business (A2P 10DLC), so texts go through that client's
+    // own Messaging Service when it is set. "From" pins the client's number either way, so
+    // replies come back to the right business.
+    if (msg.messagingServiceSid) form.set('MessagingServiceSid', msg.messagingServiceSid);
     form.set('From', msg.from);
     if (msg.statusCallbackUrl) form.set('StatusCallback', msg.statusCallbackUrl);
 

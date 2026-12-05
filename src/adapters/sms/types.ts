@@ -3,6 +3,8 @@ export interface OutgoingSms {
   to: string;
   body: string;
   statusCallbackUrl?: string;
+  /** The client's own Twilio Messaging Service (A2P 10DLC registered), if set in their config. */
+  messagingServiceSid?: string;
 }
 
 export interface SmsSendResult {

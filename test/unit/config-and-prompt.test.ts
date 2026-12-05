@@ -75,6 +75,13 @@ describe('client configs', () => {
     expect(problems).toMatch(/googleCalendar/);
   });
 
+  it("checks the client's own texting registration id", () => {
+    const good = defineClient(input({ phone: { twilioNumber: '+17135550160', businessNumber: '+17135550161', messagingServiceSid: 'MG' + 'f'.repeat(32) } }));
+    expect(validateClient(good)).toEqual([]);
+    const bad = defineClient(input({ phone: { twilioNumber: '+17135550160', businessNumber: '+17135550161', messagingServiceSid: 'MG123' } }));
+    expect(validateClient(bad).join()).toMatch(/messagingServiceSid/);
+  });
+
   it('registry skips broken clients but keeps good ones', () => {
     const good = defineClient(input());
     const bad = defineClient(input({ id: 'bad-one', owner: { name: 'x', cellPhone: 'nope', email: 'x@example.com' } }));

@@ -153,6 +153,7 @@ export class Messenger {
         to,
         body,
         statusCallbackUrl: this.deps.sms.live ? this.deps.statusCallbackUrl : undefined,
+        messagingServiceSid: client.phone.messagingServiceSid,
       });
       await record?.(res.sid, res.status);
       return { ok: true, sid: res.sid };

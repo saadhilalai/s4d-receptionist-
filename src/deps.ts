@@ -23,11 +23,7 @@ export function buildDeps(env: Env & { DB?: D1Database }): AppDeps {
     store: new D1Store(env.DB),
     sms:
       settings.smsMode === 'live'
-        ? new TwilioSms({
-            accountSid: settings.twilio.accountSid,
-            authToken: settings.twilio.authToken,
-            messagingServiceSid: settings.twilio.messagingServiceSid,
-          })
+        ? new TwilioSms({ accountSid: settings.twilio.accountSid, authToken: settings.twilio.authToken })
         : new LogSms(log),
     email: settings.emailMode === 'live' ? new ResendEmail({ apiKey: settings.resend.apiKey, from: settings.resend.from }) : new LogEmail(log),
     voice: createVoiceAdapters(settings),
