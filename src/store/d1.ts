@@ -253,12 +253,10 @@ export class D1Store implements Store {
     return (res.meta.changes ?? 0) > 0;
   }
 
-  async listStaleAiCalls(olderThanIso: string): Promise<CallRecord[]> {
+  async listUnresolvedCalls(startedBeforeIso: string): Promise<CallRecord[]> {
     const res = await this.db
-      .prepare(
-        "SELECT * FROM calls WHERE stage IN ('ai_connected', 'ended') AND ai_connected_at IS NOT NULL AND outcome IS NULL AND ai_connected_at < ? LIMIT 100",
-      )
-      .bind(olderThanIso)
+      .prepare('SELECT * FROM calls WHERE outcome IS NULL AND started_at < ? ORDER BY started_at ASC LIMIT 100')
+      .bind(startedBeforeIso)
       .all<Row>();
     return (res.results ?? []).map(rowToCall);
   }

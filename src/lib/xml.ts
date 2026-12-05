@@ -31,8 +31,11 @@ export const twiml = {
   hangup(): string {
     return '<Hangup/>';
   },
-  dialNumber(number: string, a: Attrs = {}): string {
-    return `<Dial${attrs(a)}><Number>${escapeXml(number)}</Number></Dial>`;
+  dialNumber(number: string, a: Attrs = {}, numberAttrs: Attrs = {}): string {
+    return `<Dial${attrs(a)}><Number${attrs(numberAttrs)}>${escapeXml(number)}</Number></Dial>`;
+  },
+  gather(a: Attrs, ...children: string[]): string {
+    return `<Gather${attrs(a)}>${children.join('')}</Gather>`;
   },
   dialSip(uri: string, a: Attrs = {}): string {
     return `<Dial${attrs(a)}><Sip>${escapeXml(uri)}</Sip></Dial>`;

@@ -112,11 +112,11 @@ describe('D1Store (on SQLite)', () => {
     expect((await store.lastTextbackTo('demo-heating-air', '+18325550111'))?.id).toBe('m1');
   });
 
-  it('finds calls the AI never reported back on', async () => {
-    const stale = await store.createCall(baseCall({ stage: 'ai_connected', aiConnectedAt: '2026-12-01T20:00:00.000Z' }));
-    await store.createCall(baseCall({ stage: 'ai_connected', aiConnectedAt: '2026-12-01T21:04:00.000Z' }));
-    await store.createCall(baseCall({ stage: 'ai_connected', aiConnectedAt: '2026-12-01T20:00:00.000Z', outcome: 'ai_answered' }));
-    const found = await store.listStaleAiCalls('2026-12-01T20:50:00.000Z');
+  it('finds old calls that never got an outcome', async () => {
+    const stale = await store.createCall(baseCall({ stage: 'ai_connected', startedAt: '2026-12-01T20:00:00.000Z' }));
+    await store.createCall(baseCall({ stage: 'ai_connected', startedAt: '2026-12-01T21:04:00.000Z' }));
+    await store.createCall(baseCall({ stage: 'ai_connected', startedAt: '2026-12-01T20:00:00.000Z', outcome: 'ai_answered' }));
+    const found = await store.listUnresolvedCalls('2026-12-01T20:50:00.000Z');
     expect(found.map((c) => c.id)).toEqual([stale.id]);
   });
 

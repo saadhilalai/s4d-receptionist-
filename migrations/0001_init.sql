@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE INDEX IF NOT EXISTS idx_calls_client_started ON calls (client_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls (client_id, caller_number, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_calls_provider ON calls (provider_call_id);
+CREATE INDEX IF NOT EXISTS idx_calls_started ON calls (started_at);
+CREATE INDEX IF NOT EXISTS idx_calls_open ON calls (outcome, started_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_calls_ref ON calls (client_id, ref);
 
 -- Texts to and from callers (owner alerts are not stored here).

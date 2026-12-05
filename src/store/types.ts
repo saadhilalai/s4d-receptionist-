@@ -91,8 +91,8 @@ export interface Store {
   claimOutcome(id: string, outcome: CallOutcome, nowIso: string): Promise<boolean>;
   /** Sets a timestamp only if it is still empty. Returns true if this call won. */
   claim(id: string, field: ClaimField, nowIso: string): Promise<boolean>;
-  /** Calls handed to the AI before `olderThanIso` that never got a result. */
-  listStaleAiCalls(olderThanIso: string): Promise<CallRecord[]>;
+  /** Calls started before the cutoff that still have no outcome (lost webhooks, AI never reported back). */
+  listUnresolvedCalls(startedBeforeIso: string): Promise<CallRecord[]>;
 
   addMessage(m: MessageRecord): Promise<void>;
   listMessagesForCall(callId: string): Promise<MessageRecord[]>;
