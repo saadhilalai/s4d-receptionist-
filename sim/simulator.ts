@@ -45,6 +45,8 @@ export interface SimOptions {
   fetch?: typeof fetch;
   /** Pretend texting is live, to test the live-only rules. Texts are still only logged. */
   smsLive?: boolean;
+  /** Pretend email is live. Emails are still only logged. */
+  emailLive?: boolean;
 }
 
 export interface CallScenario {
@@ -97,6 +99,7 @@ export class Simulator {
     this.sms = new LogSms(log, () => this.clock.now());
     this.sms.live = opts.smsLive ?? false;
     this.email = new LogEmail(log, () => this.clock.now());
+    this.email.live = opts.emailLive ?? false;
     this.store = new D1Store(createSqliteD1(opts.dbPath), () => this.clock.now());
     this.settings = loadSettings(
       { TEST_MODE: 'true', PUBLIC_BASE_URL: 'https://nmaj.example.test', DASHBOARD_PASSWORD: 'demo-password-123', ...opts.env },

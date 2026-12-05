@@ -42,7 +42,8 @@ export interface LoggedEmail extends OutgoingEmail {
 
 /** Test mode email: kept in `outbox`, never sent. */
 export class LogEmail implements EmailSender {
-  readonly live = false;
+  /** Tests can set this to true to check what happens when email is live. Nothing is ever sent. */
+  live = false;
   readonly outbox: LoggedEmail[] = [];
 
   constructor(

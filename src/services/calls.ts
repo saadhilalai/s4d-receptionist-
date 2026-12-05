@@ -45,7 +45,7 @@ import { type Clock, localParts } from '../lib/time';
 import { twiml } from '../lib/xml';
 import type { Settings } from '../settings';
 import type { CallRecord, CallStatus, MissedReason, Store } from '../store/types';
-import type { Messenger } from './messenger';
+import type { Messenger, SendOutcome } from './messenger';
 
 /** Fewer caller words than this = the caller hung up without really talking. */
 export const MIN_CALLER_WORDS = 4;
@@ -527,15 +527,26 @@ export class CallService {
     }
   }
 
+  /**
+   * Why an owner text didn't really reach their phone, or null if it did. Includes "log" mode
+   * (texts only recorded) while emails are live, e.g. when trying the real AI before texting is on.
+   */
+  private ownerTextNotDelivered(sent: SendOutcome): string | null {
+    if (!sent.ok) return sent.reason;
+    const { messenger } = this.d;
+    return !messenger.textsAreLive && messenger.emailsAreLive ? 'texts_not_live' : null;
+  }
+
   private async sendUrgentAlert(client: ClientConfig, call: CallRecord, reason: string, safety: boolean): Promise<void> {
     if (!(await this.d.store.claim(call.id, 'urgentNotifiedAt', this.now()))) return;
     this.d.log.info('urgent_alert', { client_id: client.id, call_id: call.id, safety });
     const { messenger, settings } = this.d;
     const sent = await messenger.textOwner(client, ownerUrgentSms(client, call, settings.publicBaseUrl, reason, safety), { urgent: true });
-    // If the URGENT text can't go out (texting registration still pending, owner replied STOP,
-    // Twilio failed), email the alert right away instead of waiting for the end-of-call summary.
-    if (!sent.ok) {
-      await messenger.emailOwner(client, ownerUrgentEmail(client, call, settings.publicBaseUrl, reason, safety, sent.reason));
+    // If the URGENT text didn't reach the owner's phone, email the alert right away instead of
+    // leaving them to find out from the end-of-call summary.
+    const notDelivered = this.ownerTextNotDelivered(sent);
+    if (notDelivered) {
+      await messenger.emailOwner(client, ownerUrgentEmail(client, call, settings.publicBaseUrl, reason, safety, notDelivered));
     }
   }
 
@@ -598,8 +609,9 @@ export class CallService {
     const forward = ownerForwardSms(client, recentCall, from, body);
     const sms = urgent ? `URGENT - ${forward}` : forward;
     const sent = await messenger.textOwner(client, sms, { urgent });
-    // Can't reach the owner's cell (e.g. texting registration still pending): email it now instead.
-    if (!sent.ok) await messenger.emailOwner(client, ownerForwardEmail(client, recentCall, from, sms, urgent, sent.reason));
+    // Didn't reach the owner's cell (e.g. texting registration still pending): email it now instead.
+    const notDelivered = this.ownerTextNotDelivered(sent);
+    if (notDelivered) await messenger.emailOwner(client, ownerForwardEmail(client, recentCall, from, sms, urgent, notDelivered));
     if (recentCall && urgency.level !== 'none') {
       const merged = mergeUrgency(
         recentCall.urgency !== 'none' ? { level: recentCall.urgency, reasons: recentCall.urgentReason ? [recentCall.urgentReason] : [] } : NO_URGENCY,

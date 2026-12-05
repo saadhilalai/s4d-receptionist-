@@ -126,13 +126,15 @@ export function ownerCommandReply(client: ClientConfig, text: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// When a text to the owner can't go out (texting registration still pending, the owner
-// replied STOP, Twilio failed), the same message is emailed at once instead.
+// When a text to the owner doesn't really reach their phone (texting registration still
+// pending, the owner replied STOP, Twilio failed, or texts are only being recorded while
+// emails are live), the same message is emailed at once instead.
 // ---------------------------------------------------------------------------
 
 const OWNER_TEXT_NOT_SENT: Record<string, string> = {
   not_registered: 'Sent by email because texting is not switched on for this business yet.',
   opted_out: 'Sent by email because this cell phone opted out of texts. Text START to your assistant number to get texts again.',
+  texts_not_live: 'Sent by email because texts are not switched on yet (they are only being recorded).',
 };
 
 function textAsEmail(subject: string, sms: string, notSentReason: string): Email {

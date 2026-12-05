@@ -63,6 +63,23 @@ describe('texting registration gate (live texting)', () => {
     expect(forward?.text).toContain('can someone look at my AC this week?');
   });
 
+  it('while texts are only recorded but emails are live, the URGENT alert is emailed too', async () => {
+    // Like SETUP.md step 6: the real AI and real emails, texts still in "log" mode.
+    const sim = new Simulator({ clients: [demo], emailLive: true });
+    const run = await sim.call({ from: CALLER, callerLines: URGENT_LINES });
+    const emails = sim.ownerEmails();
+    expect(emails).toHaveLength(2);
+    expect(emails[0]!.subject).toMatch(new RegExp(`^URGENT: .*\\[${run.call.ref}\\]`));
+    expect(emails[0]!.text).toContain('texts are not switched on yet');
+  });
+
+  it('in test mode (nothing live) no extra emails are added', async () => {
+    const sim = new Simulator({ clients: [demo] });
+    await sim.call({ from: CALLER, callerLines: URGENT_LINES });
+    expect(sim.ownerEmails()).toHaveLength(1);
+    expect(sim.ownerTexts().some((t) => t.body.startsWith('URGENT'))).toBe(true);
+  });
+
   it('once registered, the URGENT alert is a text and no extra email is sent', async () => {
     const sim = new Simulator({ clients: [registered], smsLive: true });
     await sim.call({ from: CALLER, callerLines: URGENT_LINES });

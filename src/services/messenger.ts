@@ -139,6 +139,15 @@ export class Messenger {
     }
   }
 
+  /** True when texts really go out. In "log" mode (test mode, or SMS_MODE=log) they're only recorded. */
+  get textsAreLive(): boolean {
+    return this.deps.sms.live;
+  }
+
+  get emailsAreLive(): boolean {
+    return this.deps.email.live;
+  }
+
   /** False while live texting is on but this client's texting registration isn't set up (texts are held). */
   canText(client: ClientConfig): boolean {
     return !(this.deps.sms.live && !client.phone.messagingServiceSid);
