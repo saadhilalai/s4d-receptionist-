@@ -13,3 +13,6 @@ coverage/
 *.sqlite3
 *.db
 .DS_Store
+
+# Local test database (npm run local / npm run sim -- --save)
+.local/

@@ -49,6 +49,8 @@ export const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..'
 /** Opens an SQLite database (in memory by default) and applies every migration. */
 export function createSqliteD1(path = ':memory:'): D1Database & { close(): void } {
   const db = new DatabaseSync(path);
+  // A file database may be shared by the local server and `npm run sim -- --save`: wait instead of failing.
+  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()) {
     db.exec(readFileSync(join(MIGRATIONS_DIR, file), 'utf8'));
   }

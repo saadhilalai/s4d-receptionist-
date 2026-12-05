@@ -27,6 +27,9 @@ export interface DemoDayResult {
 /** Houston is UTC-5 in July. */
 const at = (hhmm: string) => new Date(`2026-07-14T${hhmm}:00-05:00`);
 
+/** When the demo day starts (7 AM Houston time). */
+export const DEMO_DAY_START = at('07:00');
+
 type Step =
   | { time: string; title: string; call: CallScenario; refName?: string }
   | { time: string; title: string; text: { from: string; body: string } }
@@ -155,7 +158,7 @@ const STEPS: Step[] = [
   },
 ];
 
-export async function runDemoDay(sim = new Simulator({ now: at('07:00') })): Promise<DemoDayResult> {
+export async function runDemoDay(sim = new Simulator({ now: DEMO_DAY_START })): Promise<DemoDayResult> {
   const client = sim.client('demo-heating-air');
   const events: DemoEvent[] = [];
   const refs: Record<string, string> = {};

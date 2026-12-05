@@ -1,6 +1,6 @@
 -- Never Miss a Job: initial schema.
 -- We keep only what is needed to call the customer back and run the business.
--- Old rows are deleted automatically after DATA_RETENTION_DAYS (see src/services/maintenance.ts).
+-- Old rows are deleted automatically after DATA_RETENTION_DAYS (the 5-minute sweep in src/services/calls.ts).
 
 CREATE TABLE IF NOT EXISTS calls (
   id                 TEXT PRIMARY KEY,

@@ -7,9 +7,11 @@ name = "never-miss-a-job"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
+# Don't send usage statistics to Cloudflare from this project.
+send_metrics = false
 
 # Runs every 5 minutes: catches calls whose AI summary never arrived,
-# and once a day deletes old call data (see DATA_RETENTION_DAYS).
+# and deletes call data older than DATA_RETENTION_DAYS.
 [triggers]
 crons = ["*/5 * * * *"]
 
