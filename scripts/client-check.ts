@@ -34,7 +34,7 @@ export function clientWarnings(c: ClientConfig): { errors: string[]; warnings: s
     );
   }
   if (!c.faqs.length) warnings.push('No FAQs yet. Adding the 3-5 questions callers ask most makes the assistant more helpful.');
-  if (!c.active) warnings.push('This client is paused (active: false): calls get a short message and a text-back only.');
+  if (!c.active) warnings.push('This client is paused (active: false): callers hear a short message. No assistant, no texts, no alerts.');
   return { errors, warnings };
 }
 

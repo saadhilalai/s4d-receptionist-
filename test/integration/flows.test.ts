@@ -441,7 +441,8 @@ describe('Security and housekeeping', () => {
   });
 
   it('health check reports test mode', async () => {
-    const sim = new Simulator({ now: JULY_9AM });
+    // Only the demo client, so this test doesn't change when real clients are added.
+    const sim = new Simulator({ now: JULY_9AM, clients: [demo] });
     const res = await sim.request(new Request('https://nmaj.example.test/health'));
     const body = (await res.json()) as { testMode: boolean; clients: number };
     expect(body.testMode).toBe(true);
