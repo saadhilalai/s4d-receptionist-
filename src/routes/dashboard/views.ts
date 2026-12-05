@@ -135,6 +135,14 @@ ${clientChips}<div class="filters">${chips}</div><div class="list">${rows}</div>
   return page('Calls - Never Miss a Job', body, { testMode: opts.testMode, header: headerBar(opts.scopeLabel) });
 }
 
+/** A text's delivery status in plain English ("logged" and held texts never reached a phone). */
+function deliveryLabel(delivery: string): string {
+  if (delivery === 'logged') return 'Not sent: texts are only being recorded';
+  if (delivery.startsWith('not sent')) return `Not sent: ${delivery.replace(/^not sent:\s*/, '')}`;
+  if (delivery === 'failed' || delivery === 'undelivered') return `NOT delivered (${delivery})`;
+  return `Sent (${delivery})`;
+}
+
 export function detailPage(opts: {
   testMode: boolean;
   scopeLabel: string;
@@ -176,7 +184,7 @@ export function detailPage(opts: {
     ? `<div class="card"><h2>Texts with this caller</h2><div class="chat">${messages
         .map(
           (m) =>
-            `<div class="msg ${m.direction}"><small>${m.direction === 'out' ? `Sent (${esc(m.delivery)})` : 'Received'} - ${esc(formatLocal(m.createdAt, tz))}</small>${esc(m.body)}</div>`,
+            `<div class="msg ${m.direction}"><small>${m.direction === 'out' ? esc(deliveryLabel(m.delivery)) : 'Received'} - ${esc(formatLocal(m.createdAt, tz))}</small>${esc(m.body)}</div>`,
         )
         .join('')}</div></div>`
     : '';

@@ -72,6 +72,7 @@ describe('dashboard', () => {
     const html = await detail.text();
     expect(html).toContain('Missed');
     expect(html).toContain('Sorry we missed your call'); // the text-back thread
+    expect(html).toContain('Not sent: texts are only being recorded'); // test mode: no text reached a phone
     expect(html).toContain('href="tel:+18325550111"');
   });
 
