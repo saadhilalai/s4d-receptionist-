@@ -1,0 +1,184 @@
+/**
+ * What the business owner receives: short texts and a fuller email.
+ * Texts stay short (about 2-3 segments) and never use emoji, to keep costs down.
+ */
+import type { ClientConfig } from '../config/types';
+import { formatPhone } from '../lib/phone';
+import { formatLocal, formatLocalTime } from '../lib/time';
+import { escapeXml as escapeHtml } from '../lib/xml';
+import type { CallRecord, MissedReason } from '../store/types';
+import { compliantSms } from './messages';
+
+export interface Email {
+  subject: string;
+  text: string;
+  html: string;
+}
+
+export function callLink(baseUrl: string, call: CallRecord): string {
+  return `${baseUrl.replace(/\/$/, '')}/dashboard/calls/${call.id}`;
+}
+
+function clip(s: string | null | undefined, max: number): string | null {
+  if (!s) return null;
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 3).trimEnd()}...` : t;
+}
+
+function who(call: CallRecord): string {
+  const name = call.callerName?.trim() || 'Caller (no name given)';
+  const num = call.callbackNumber ?? call.callerNumber;
+  return `${name}, ${num ? formatPhone(num) : 'no number'}`;
+}
+
+export const MISSED_REASON_TEXT: Record<MissedReason, string> = {
+  no_answer: 'Nobody picked up.',
+  hung_up_early: 'They hung up before leaving details.',
+  ai_unavailable: 'The assistant was unavailable, so the call was not answered.',
+  no_ai_result: 'The call ended but no transcript came back.',
+  client_paused: 'Service is paused for this business.',
+};
+
+export type TextBackResult = 'sent' | 'opted_out' | 'hidden_number' | 'recently_texted' | 'disabled' | 'failed';
+
+const TEXTBACK_NOTE: Record<TextBackResult, string> = {
+  sent: 'We texted them back.',
+  opted_out: 'Not texted: they opted out of texts.',
+  hidden_number: 'Not texted: caller ID was blocked.',
+  recently_texted: 'Not texted again: we already texted them recently.',
+  disabled: 'Text-back is off for this business.',
+  failed: 'Text-back FAILED to send. Please call them.',
+};
+
+export function ownerAnsweredSms(client: ClientConfig, call: CallRecord, baseUrl: string): string {
+  const lines = [
+    `${client.businessName}: New call [${call.ref}]${call.urgency !== 'none' ? ' - URGENT' : ''}`,
+    who(call),
+  ];
+  const need = clip(call.need, 110);
+  if (need) lines.push(`Need: ${need}`);
+  const addr = clip(call.serviceAddress, 80);
+  if (addr) lines.push(`Address: ${addr}`);
+  if (call.preferredTime) lines.push(`Wants a visit: ${clip(call.preferredTime, 50)} (not confirmed - please confirm with them)`);
+  if (call.reviewFlags.length) lines.push('Please review: the assistant may have said something it should not.');
+  lines.push(`Details: ${callLink(baseUrl, call)}`);
+  lines.push(`Text BOOKED ${call.ref} or CALLED ${call.ref} to update.`);
+  return compliantSms(lines.join('\n'), client.businessName);
+}
+
+export function ownerMissedSms(
+  client: ClientConfig,
+  call: CallRecord,
+  baseUrl: string,
+  textBack: TextBackResult,
+): string {
+  const from = call.callerNumber ? formatPhone(call.callerNumber) : 'a blocked number';
+  const lines = [
+    `${client.businessName}: Missed call [${call.ref}] from ${from} at ${formatLocalTime(call.startedAt, client.timeZone)}.`,
+    call.missedReason ? MISSED_REASON_TEXT[call.missedReason] : '',
+    TEXTBACK_NOTE[textBack],
+    `Details: ${callLink(baseUrl, call)}`,
+  ].filter(Boolean);
+  return compliantSms(lines.join('\n'), client.businessName);
+}
+
+export function ownerUrgentSms(
+  client: ClientConfig,
+  call: CallRecord,
+  baseUrl: string,
+  reason: string,
+  safety: boolean,
+): string {
+  const num = call.callbackNumber ?? call.callerNumber;
+  const lines = [
+    `URGENT - ${client.businessName} [${call.ref}]`,
+    clip(reason, 120) ?? 'Urgent call',
+  ];
+  if (safety) lines.push('Possible safety hazard. Caller was told to get safe and call 911 / the gas company first.');
+  lines.push(who(call));
+  const addr = clip(call.serviceAddress, 80);
+  if (addr) lines.push(`Address: ${addr}`);
+  lines.push(num ? `Call them back now: ${formatPhone(num)}` : 'No callback number yet - see details.');
+  lines.push(`Details: ${callLink(baseUrl, call)}`);
+  return compliantSms(lines.join('\n'), client.businessName);
+}
+
+export function ownerForwardSms(client: ClientConfig, call: CallRecord | null, from: string, body: string): string {
+  const ref = call ? ` [${call.ref}]` : '';
+  const name = call?.callerName ? ` (${call.callerName})` : '';
+  return compliantSms(
+    `${client.businessName}: Text from ${formatPhone(from)}${name}${ref}:\n"${clip(body, 300)}"\nPlease call or text them back.`,
+    client.businessName,
+  );
+}
+
+export function ownerCommandReply(client: ClientConfig, text: string): string {
+  return compliantSms(`${client.businessName}: ${text}`, client.businessName);
+}
+
+// ---------------------------------------------------------------------------
+// Email
+// ---------------------------------------------------------------------------
+
+function rows(call: CallRecord, client: ClientConfig): Array<[string, string]> {
+  const out: Array<[string, string]> = [
+    ['When', formatLocal(call.startedAt, client.timeZone)],
+    ['Caller', call.callerName ?? 'Not given'],
+    ['Callback number', formatPhone(call.callbackNumber ?? call.callerNumber)],
+  ];
+  if (call.serviceAddress) out.push(['Address', call.serviceAddress]);
+  if (call.need) out.push(['What they need', call.need]);
+  if (call.preferredTime) out.push(['Preferred time', `${call.preferredTime} (NOT confirmed - please confirm with the customer)`]);
+  if (call.urgency !== 'none') out.push(['Urgent', call.urgentReason ?? 'Yes']);
+  if (call.outcome === 'missed' && call.missedReason) out.push(['Missed because', MISSED_REASON_TEXT[call.missedReason]]);
+  out.push(['Reference', call.ref]);
+  return out;
+}
+
+export function ownerEmail(
+  client: ClientConfig,
+  call: CallRecord,
+  baseUrl: string,
+  textBack?: TextBackResult,
+): Email {
+  const link = callLink(baseUrl, call);
+  const urgentTag = call.urgency !== 'none' ? 'URGENT: ' : '';
+  const person = call.callerName ?? (call.callerNumber ? formatPhone(call.callerNumber) : 'blocked number');
+  const subject =
+    call.outcome === 'missed'
+      ? `${urgentTag}Missed call from ${person} [${call.ref}] - ${client.businessName}`
+      : `${urgentTag}New call: ${person}${call.need ? ` - ${clip(call.need, 50)}` : ''} [${call.ref}] - ${client.businessName}`;
+
+  const r = rows(call, client);
+  const extra: string[] = [];
+  if (textBack) extra.push(TEXTBACK_NOTE[textBack]);
+  if (call.reviewFlags.length) extra.push(...call.reviewFlags);
+  if (call.summary) extra.push(`Summary: ${call.summary}`);
+
+  const text = [
+    `${client.businessName} - ${call.outcome === 'missed' ? 'missed call' : 'call answered by your assistant'}`,
+    '',
+    ...r.map(([k, v]) => `${k}: ${v}`),
+    '',
+    ...extra,
+    '',
+    `Full details and transcript: ${link}`,
+    'Mark it "called back" or "booked" there, or text BOOKED/CALLED and the reference to your assistant number.',
+  ].join('\n');
+
+  const html = `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#1f2933;max-width:560px">
+<h2 style="margin:0 0 4px">${call.urgency !== 'none' ? '<span style="color:#b42318">URGENT</span> ' : ''}${escapeHtml(call.outcome === 'missed' ? 'Missed call' : 'New call')}</h2>
+<p style="margin:0 0 16px;color:#52606d">${escapeHtml(client.businessName)}</p>
+<table style="border-collapse:collapse;width:100%">${r
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:6px 8px;border-bottom:1px solid #e4e7eb;color:#52606d;white-space:nowrap">${escapeHtml(k)}</td><td style="padding:6px 8px;border-bottom:1px solid #e4e7eb">${escapeHtml(v)}</td></tr>`,
+    )
+    .join('')}</table>
+${extra.map((e) => `<p>${escapeHtml(e)}</p>`).join('')}
+<p><a href="${escapeHtml(link)}" style="display:inline-block;background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">Open transcript and details</a></p>
+<p style="color:#7b8794;font-size:12px">Sent by Never Miss a Job (S4D).</p>
+</body></html>`;
+
+  return { subject, text, html };
+}
