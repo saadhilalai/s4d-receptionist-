@@ -10,6 +10,13 @@ import type { ClientConfig } from '../../src/config/types';
 const CALLER = '+18325550111';
 const MG = `MG${'0123456789abcdef'.repeat(2)}`;
 const registered: ClientConfig = { ...demo, phone: { ...demo.phone, messagingServiceSid: MG } };
+const URGENT_LINES = [
+  'Water is pouring through my ceiling from the AC in the attic!',
+  'Linda Nguyen',
+  'Yes.',
+  '5530 Placeholder Drive, Houston 77096',
+  'As soon as possible please',
+];
 
 describe('texting registration gate (live texting)', () => {
   it('holds every text for a client without a registration, and tells the owner by email to call', async () => {
@@ -29,6 +36,38 @@ describe('texting registration gate (live texting)', () => {
     expect(toCaller).toHaveLength(1);
     expect(toCaller[0]!.messagingServiceSid).toBe(MG);
     expect(sim.ownerTexts()[0]!.messagingServiceSid).toBe(MG);
+  });
+
+  it('emails the URGENT alert at once when the URGENT text is held', async () => {
+    const sim = new Simulator({ clients: [demo], smsLive: true });
+    const run = await sim.call({ from: CALLER, callerLines: URGENT_LINES });
+    expect(run.urgentToolUsed).toBe(true);
+    expect(sim.sms.outbox).toHaveLength(0);
+    const emails = sim.ownerEmails();
+    expect(emails).toHaveLength(2); // the URGENT alert during the call, then the usual summary
+    expect(emails[0]!.subject).toMatch(new RegExp(`^URGENT: .*\\[${run.call.ref}\\]`));
+    expect(emails[0]!.text).toContain('Call them back now');
+    expect(emails[0]!.text).toContain('Sent by email because texting is not switched on for this business yet.');
+    expect(emails[0]!.text).not.toContain('Reply STOP');
+    expect(emails[0]!.html).toContain('<a href="https://nmaj.example.test/dashboard/calls/');
+    expect(emails[1]!.subject).toMatch(/^URGENT: New call/);
+  });
+
+  it("emails a caller's text reply when it can't be forwarded to the owner's cell", async () => {
+    const sim = new Simulator({ clients: [demo], smsLive: true });
+    const run = await sim.call({ from: CALLER, callerLines: [] });
+    await sim.text(CALLER, 'Hi, can someone look at my AC this week?');
+    expect(sim.sms.outbox).toHaveLength(0);
+    const forward = sim.ownerEmails().find((e) => e.subject.startsWith('Text from'));
+    expect(forward?.subject).toContain(`[${run.call.ref}]`);
+    expect(forward?.text).toContain('can someone look at my AC this week?');
+  });
+
+  it('once registered, the URGENT alert is a text and no extra email is sent', async () => {
+    const sim = new Simulator({ clients: [registered], smsLive: true });
+    await sim.call({ from: CALLER, callerLines: URGENT_LINES });
+    expect(sim.ownerTexts().some((t) => t.body.startsWith('URGENT'))).toBe(true);
+    expect(sim.ownerEmails()).toHaveLength(1); // just the summary
   });
 
   it('the health check lists clients still waiting for registration', async () => {

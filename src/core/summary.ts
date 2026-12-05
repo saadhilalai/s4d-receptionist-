@@ -126,6 +126,59 @@ export function ownerCommandReply(client: ClientConfig, text: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// When a text to the owner can't go out (texting registration still pending, the owner
+// replied STOP, Twilio failed), the same message is emailed at once instead.
+// ---------------------------------------------------------------------------
+
+const OWNER_TEXT_NOT_SENT: Record<string, string> = {
+  not_registered: 'Sent by email because texting is not switched on for this business yet.',
+  opted_out: 'Sent by email because this cell phone opted out of texts. Text START to your assistant number to get texts again.',
+};
+
+function textAsEmail(subject: string, sms: string, notSentReason: string): Email {
+  const body = sms.replace(/\s*Reply STOP to opt out\.\s*$/i, '').trim();
+  const note = OWNER_TEXT_NOT_SENT[notSentReason] ?? 'Sent by email because the text could not be sent.';
+  const linkify = (s: string) => s.replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
+  const html = `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#1f2933;max-width:560px">
+${body
+  .split('\n')
+  .map((l) => `<p style="margin:0 0 6px">${linkify(escapeHtml(l))}</p>`)
+  .join('\n')}
+<p style="color:#7b8794;font-size:12px">${escapeHtml(note)}</p>
+</body></html>`;
+  return { subject, text: `${body}\n\n${note}`, html };
+}
+
+/** The URGENT alert as an email, for when the URGENT text can't be sent. */
+export function ownerUrgentEmail(
+  client: ClientConfig,
+  call: CallRecord,
+  baseUrl: string,
+  reason: string,
+  safety: boolean,
+  notSentReason: string,
+): Email {
+  return textAsEmail(
+    `URGENT: ${clip(reason, 60) ?? 'Urgent call'} [${call.ref}] - ${client.businessName}`,
+    ownerUrgentSms(client, call, baseUrl, reason, safety),
+    notSentReason,
+  );
+}
+
+/** A caller's text message as an email, for when it can't be forwarded to the owner's cell. */
+export function ownerForwardEmail(
+  client: ClientConfig,
+  call: CallRecord | null,
+  from: string,
+  sms: string,
+  urgent: boolean,
+  notSentReason: string,
+): Email {
+  const ref = call ? ` [${call.ref}]` : '';
+  return textAsEmail(`${urgent ? 'URGENT: ' : ''}Text from ${formatPhone(from)}${ref} - ${client.businessName}`, sms, notSentReason);
+}
+
+// ---------------------------------------------------------------------------
 // Email
 // ---------------------------------------------------------------------------
 

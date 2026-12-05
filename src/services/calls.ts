@@ -30,8 +30,10 @@ import {
   ownerAnsweredSms,
   ownerCommandReply,
   ownerEmail,
+  ownerForwardEmail,
   ownerForwardSms,
   ownerMissedSms,
+  ownerUrgentEmail,
   ownerUrgentSms,
   type TextBackResult,
 } from '../core/summary';
@@ -517,9 +519,13 @@ export class CallService {
   private async sendUrgentAlert(client: ClientConfig, call: CallRecord, reason: string, safety: boolean): Promise<void> {
     if (!(await this.d.store.claim(call.id, 'urgentNotifiedAt', this.now()))) return;
     this.d.log.info('urgent_alert', { client_id: client.id, call_id: call.id, safety });
-    await this.d.messenger.textOwner(client, ownerUrgentSms(client, call, this.d.settings.publicBaseUrl, reason, safety), {
-      urgent: true,
-    });
+    const { messenger, settings } = this.d;
+    const sent = await messenger.textOwner(client, ownerUrgentSms(client, call, settings.publicBaseUrl, reason, safety), { urgent: true });
+    // If the URGENT text can't go out (texting registration still pending, owner replied STOP,
+    // Twilio failed), email the alert right away instead of waiting for the end-of-call summary.
+    if (!sent.ok) {
+      await messenger.emailOwner(client, ownerUrgentEmail(client, call, settings.publicBaseUrl, reason, safety, sent.reason));
+    }
   }
 
   // =====================================================================
@@ -577,10 +583,12 @@ export class CallService {
     if (urgency.level === 'safety') {
       await messenger.textCaller(client, from, safetyText(client), 'safety', { call: recentCall, inboundJustReceived: true });
     }
+    const urgent = urgency.level !== 'none';
     const forward = ownerForwardSms(client, recentCall, from, body);
-    await messenger.textOwner(client, urgency.level !== 'none' ? `URGENT - ${forward}` : forward, {
-      urgent: urgency.level !== 'none',
-    });
+    const sms = urgent ? `URGENT - ${forward}` : forward;
+    const sent = await messenger.textOwner(client, sms, { urgent });
+    // Can't reach the owner's cell (e.g. texting registration still pending): email it now instead.
+    if (!sent.ok) await messenger.emailOwner(client, ownerForwardEmail(client, recentCall, from, sms, urgent, sent.reason));
     if (recentCall && urgency.level !== 'none') {
       const merged = mergeUrgency(
         recentCall.urgency !== 'none' ? { level: recentCall.urgency, reasons: recentCall.urgentReason ? [recentCall.urgentReason] : [] } : NO_URGENCY,
