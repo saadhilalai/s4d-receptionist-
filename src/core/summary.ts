@@ -78,6 +78,7 @@ export function ownerMissedSms(
     call.missedReason ? MISSED_REASON_TEXT[call.missedReason] : '',
     TEXTBACK_NOTE[textBack],
     `Details: ${callLink(baseUrl, call)}`,
+    call.callerNumber ? `Text CALLED ${call.ref} once you've called them.` : '',
   ].filter(Boolean);
   return compliantSms(lines.join('\n'), client.businessName);
 }
