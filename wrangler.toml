@@ -1,0 +1,35 @@
+# Cloudflare Workers config for "Never Miss a Job".
+# Secrets (API keys, passwords) are NOT stored here. Set them with:
+#   npx wrangler secret put TWILIO_AUTH_TOKEN
+# See SETUP.md for the full list.
+
+name = "never-miss-a-job"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Runs every 5 minutes: catches calls whose AI summary never arrived,
+# and once a day deletes old call data (see DATA_RETENTION_DAYS).
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "never-miss-a-job"
+# Replace with the id printed by: npx wrangler d1 create never-miss-a-job
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+# Safety switch. While "true", nothing real is sent: texts and emails are only
+# logged, and calls go to a fake test receptionist.
+TEST_MODE = "true"
+# Your Worker's public address, e.g. https://never-miss-a-job.<your-subdomain>.workers.dev
+PUBLIC_BASE_URL = "https://never-miss-a-job.example.workers.dev"
+# Which AI voice company answers calls: retell (default), vapi, elevenlabs, fake
+VOICE_PROVIDER = "retell"
+# "live" sends real texts/emails (only when TEST_MODE is "false"). "log" only records them.
+SMS_MODE = "log"
+EMAIL_MODE = "log"
+# Delete call records (transcripts, names, addresses) after this many days.
+DATA_RETENTION_DAYS = "90"

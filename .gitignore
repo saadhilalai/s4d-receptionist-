@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.wrangler/
+coverage/
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+# Local simulator databases
+*.sqlite
+*.sqlite3
+*.db
+.DS_Store
