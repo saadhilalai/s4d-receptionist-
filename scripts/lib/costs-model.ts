@@ -30,7 +30,8 @@ export const CAREFUL: PriceSheet = {
   twilioNumberMonthly: 1.15,
   twilioInboundPerMin: 0.0085,
   twilioSipPerMin: 0.004,
-  aiPerMin: 0.13, // Retell: about $0.08-$0.11 typical; rounded up for longer prompts and price changes
+  // Retell: $0.055 voice engine + $0.015-$0.04 voice + $0.013-$0.032 AI model = about $0.08-$0.13.
+  aiPerMin: 0.13,
   smsPerSegment: 0.0125, // Twilio about $0.0083 + carrier fees
   segmentsPerCallMinute: 1,
   a2pCampaignMonthly: 10, // $10 standard campaign; can be $1.50 for "low volume mixed"
@@ -120,9 +121,16 @@ export function setupProfit(pricing: Pricing = OUR_PRICING): number {
   return round2(pricing.setupFee - oneTime - cardFees(pricing.setupFee, pricing));
 }
 
-/** Rough AI cost per minute for each provider we support (estimates; see VOICE-AI-CHOICE.md). */
+/**
+ * Rough AI cost per minute for each provider we support (estimates checked December 2026;
+ * see VOICE-AI-CHOICE.md). All three land at about the same price per minute; the real
+ * differences are monthly plans and how many calls can run at the same time.
+ */
 export const AI_PROVIDER_ESTIMATES = [
-  { provider: 'Retell AI (default)', typical: '$0.08-$0.11', planWith: 0.13, monthlyPlan: 'none (pay as you go)' },
-  { provider: 'ElevenLabs Agents', typical: '$0.08-$0.10 + AI brain', planWith: 0.12, monthlyPlan: 'paid plan; limits calls at once' },
-  { provider: 'Vapi', typical: '$0.10-$0.20', planWith: 0.18, monthlyPlan: 'none (pay as you go)' },
+  // $0.055 voice engine + $0.015-$0.04 voice + $0.013-$0.032 AI model. $10 free credit.
+  { provider: 'Retell AI (default)', typical: '$0.08-$0.13', planWith: 0.13, monthlyPlan: 'none (pay as you go); 20 calls at once' },
+  // $0.08 per minute + a cheap AI model. Plans are prepaid minutes at the same $0.08.
+  { provider: 'ElevenLabs Agents', typical: '$0.08-$0.10', planWith: 0.12, monthlyPlan: '$22-$99/mo plan; 10-20 calls at once' },
+  // $0.05 Vapi fee + about $0.01 listening + $0.008-$0.045 AI model + $0.015-$0.024 voice.
+  { provider: 'Vapi', typical: '$0.08-$0.13', planWith: 0.13, monthlyPlan: 'none; 4 calls at once, +$10/mo per extra' },
 ];

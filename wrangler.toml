@@ -33,5 +33,7 @@ VOICE_PROVIDER = "retell"
 # "live" sends real texts/emails (only when TEST_MODE is "false"). "log" only records them.
 SMS_MODE = "log"
 EMAIL_MODE = "log"
+# Who owner emails come from. Must be an address on a domain you verified in Resend.
+EMAIL_FROM = "Never Miss a Job <alerts@example.com>"
 # Delete call records (transcripts, names, addresses) after this many days.
 DATA_RETENTION_DAYS = "90"
