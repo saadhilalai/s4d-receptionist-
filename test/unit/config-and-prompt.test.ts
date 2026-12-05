@@ -82,6 +82,18 @@ describe('client configs', () => {
     expect(validateClient(bad).join()).toMatch(/messagingServiceSid/);
   });
 
+  it('refuses "ring owner first" when the business number is the owner\'s own cell (call loop)', () => {
+    const loop = defineClient(
+      input({
+        phone: { twilioNumber: '+17135550160', businessNumber: '+17135550132', ringOwnerFirst: { enabled: true } },
+      }),
+    );
+    expect(validateClient(loop).join()).toMatch(/would loop/);
+    // The same number with ring-owner-first off is fine (forward when busy / no answer).
+    const ok = defineClient(input({ phone: { twilioNumber: '+17135550160', businessNumber: '+17135550132' } }));
+    expect(validateClient(ok)).toEqual([]);
+  });
+
   it('registry skips broken clients but keeps good ones', () => {
     const good = defineClient(input());
     const bad = defineClient(input({ id: 'bad-one', owner: { name: 'x', cellPhone: 'nope', email: 'x@example.com' } }));

@@ -95,6 +95,13 @@ export function validateClient(c: ClientConfig): string[] {
   if (!c.owner.name.trim()) p('owner.name is empty');
   if (!toE164(c.owner.cellPhone)) p(`owner.cellPhone "${c.owner.cellPhone}" is not a valid US number`);
   if (c.owner.cellPhone === c.phone.twilioNumber) p('owner.cellPhone cannot be the Twilio number');
+  // With "ring owner first", ALL calls are forwarded to us and we ring the owner's cell. If the
+  // business number IS that cell, our call to it would be forwarded straight back: a loop.
+  if (c.phone.ringOwnerFirst.enabled && c.owner.cellPhone === c.phone.businessNumber)
+    p(
+      'phone.ringOwnerFirst cannot be on when the business number is the owner\'s cell (the call would loop). ' +
+        'Turn it off and use "forward when busy / no answer" instead (see NEW-CLIENT.md).',
+    );
   if (!EMAIL_RE.test(c.owner.email)) p(`owner.email "${c.owner.email}" does not look like an email`);
   for (const n of c.owner.alsoTextForUrgent) if (!toE164(n)) p(`owner.alsoTextForUrgent has a bad number "${n}"`);
 
