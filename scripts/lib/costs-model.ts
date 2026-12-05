@@ -33,7 +33,9 @@ export const CAREFUL: PriceSheet = {
   // Retell: $0.055 voice engine + $0.015-$0.04 voice + $0.013-$0.032 AI model = about $0.08-$0.13.
   aiPerMin: 0.13,
   smsPerSegment: 0.0125, // Twilio about $0.0083 + carrier fees
-  segmentsPerCallMinute: 1,
+  // An answered call (about 2.5 minutes) texts the owner a 3-segment summary; a missed call sends
+  // 2 texts (about 4 segments); urgent alerts and replies add more (incoming texts cost the same).
+  segmentsPerCallMinute: 1.5,
   a2pCampaignMonthly: 10, // $10 standard campaign; can be $1.50 for "low volume mixed"
   hostingAndEmailMonthly: 0.5,
 };

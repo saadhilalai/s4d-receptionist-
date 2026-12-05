@@ -61,6 +61,6 @@ for (const p of AI_PROVIDER_ESTIMATES) {
   console.log(`  ${p.provider.padEnd(22)} typical ${p.typical.padEnd(24)} plan with $${p.planWith.toFixed(2)}   monthly plan: ${p.monthlyPlan}`);
 }
 console.log(
-  '\nAssumptions: every minute is answered by the AI; about 1 text segment per call minute; texting campaign $10/month (can be $1.50).',
+  '\nAssumptions: every minute is answered by the AI; about 1.5 text segments per call minute; texting campaign $10/month (can be $1.50).',
 );
 console.log('Ringing the owner first adds about $0.014 per minute of ringing. Edit scripts/lib/costs-model.ts to change any number.\n');

@@ -13,13 +13,13 @@ import { breakEvenMinutes, CAREFUL, LIKELY, monthlyCost, setupProfit } from '../
 
 describe('cost model (COSTS.md numbers)', () => {
   it('matches the table in COSTS.md', () => {
-    expect(monthlyCost(100).total).toBe(27.15);
-    expect(monthlyCost(300).total).toBe(58.15);
-    expect(monthlyCost(600).total).toBe(104.65);
-    expect(monthlyCost(100).profit).toBe(260.94);
-    expect(monthlyCost(300).profit).toBe(229.94);
-    expect(monthlyCost(600).profit).toBe(183.44);
-    expect(monthlyCost(100, LIKELY).total).toBe(15.65);
+    expect(monthlyCost(100).total).toBe(27.78);
+    expect(monthlyCost(300).total).toBe(60.03);
+    expect(monthlyCost(600).total).toBe(108.4);
+    expect(monthlyCost(100).profit).toBe(260.31);
+    expect(monthlyCost(300).profit).toBe(228.06);
+    expect(monthlyCost(600).profit).toBe(179.69);
+    expect(monthlyCost(100, LIKELY).total).toBe(16.28);
     expect(setupProfit()).toBe(460.84);
   });
 
