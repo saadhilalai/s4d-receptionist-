@@ -498,7 +498,7 @@ export class CallService {
       else if (!(await store.claim(callId, 'textbackSentAt', now))) textBack = 'sent';
       else {
         const out = await messenger.textCaller(client, call.callerNumber, textBackMessage(client), 'textback', { call });
-        textBack = out.ok ? 'sent' : out.reason === 'opted_out' ? 'opted_out' : 'failed';
+        textBack = out.ok ? 'sent' : out.reason === 'opted_out' || out.reason === 'not_registered' ? out.reason : 'failed';
       }
     }
 

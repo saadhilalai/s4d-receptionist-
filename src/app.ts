@@ -189,6 +189,9 @@ export function createApp(deps: AppDeps): App {
             emailMode: settings.emailMode,
             clients: deps.clients.all().length,
             clientsWithConfigProblems: deps.clients.problems.length,
+            // With live texting on, these clients' texts are held until their texting registration is added.
+            clientsWaitingForTextingRegistration:
+              settings.smsMode === 'live' ? deps.clients.all().filter((c) => !c.phone.messagingServiceSid).map((c) => c.id) : [],
             setupProblems: problems,
           });
         }

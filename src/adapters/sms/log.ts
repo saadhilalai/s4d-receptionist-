@@ -13,7 +13,8 @@ export interface LoggedSms extends OutgoingSms {
  * (the simulator prints it) and a masked line goes to the log.
  */
 export class LogSms implements SmsGateway {
-  readonly live = false;
+  /** Tests can set this to true to check the rules that apply when texting is live. Nothing is ever sent. */
+  live = false;
   readonly outbox: LoggedSms[] = [];
   private n = 0;
   /** Simulate Twilio failing for these numbers (for tests). */

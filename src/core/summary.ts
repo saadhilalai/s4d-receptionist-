@@ -39,7 +39,14 @@ export const MISSED_REASON_TEXT: Record<MissedReason, string> = {
   client_paused: 'Service is paused for this business.',
 };
 
-export type TextBackResult = 'sent' | 'opted_out' | 'hidden_number' | 'recently_texted' | 'disabled' | 'failed';
+export type TextBackResult =
+  | 'sent'
+  | 'opted_out'
+  | 'hidden_number'
+  | 'recently_texted'
+  | 'disabled'
+  | 'not_registered'
+  | 'failed';
 
 const TEXTBACK_NOTE: Record<TextBackResult, string> = {
   sent: 'We texted them back.',
@@ -47,6 +54,7 @@ const TEXTBACK_NOTE: Record<TextBackResult, string> = {
   hidden_number: 'Not texted: caller ID was blocked.',
   recently_texted: 'Not texted again: we already texted them recently.',
   disabled: 'Text-back is off for this business.',
+  not_registered: 'Not texted: texting is not switched on for this business yet. Please call them.',
   failed: 'Text-back FAILED to send. Please call them.',
 };
 

@@ -43,6 +43,8 @@ export interface SimOptions {
   log?: Logger;
   /** Replace the fake voice adapters' fetch (used to test real adapters with a mocked network). */
   fetch?: typeof fetch;
+  /** Pretend texting is live, to test the live-only rules. Texts are still only logged. */
+  smsLive?: boolean;
 }
 
 export interface CallScenario {
@@ -93,6 +95,7 @@ export class Simulator {
     this.clock = new ManualClock(opts.now ?? new Date('2026-07-14T14:00:00Z'));
     const log = opts.log ?? silentLogger;
     this.sms = new LogSms(log, () => this.clock.now());
+    this.sms.live = opts.smsLive ?? false;
     this.email = new LogEmail(log, () => this.clock.now());
     this.store = new D1Store(createSqliteD1(opts.dbPath), () => this.clock.now());
     this.settings = loadSettings(

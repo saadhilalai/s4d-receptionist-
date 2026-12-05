@@ -5,6 +5,8 @@
  * 2. Every text includes the business name and "Reply STOP to opt out" (see compliantSms).
  * 3. Nobody who replied STOP gets another text (except the one-time STOP confirmation).
  * 4. Message bodies to callers are kept for the dashboard; owner alerts are not stored.
+ * 5. With live texting on, a client's texts only go out once their own texting registration
+ *    (A2P 10DLC Messaging Service) is in their config file. Unregistered texts get blocked or fined.
  */
 import type { EmailSender } from '../adapters/email';
 import type { SmsGateway } from '../adapters/sms/types';
@@ -24,7 +26,7 @@ export type CallerTextPurpose = 'textback' | 'reply' | 'safety' | 'keyword_reply
 
 export type SendOutcome =
   | { ok: true; sid: string | null }
-  | { ok: false; reason: 'invalid_number' | 'not_a_caller' | 'opted_out' | 'send_failed'; detail?: string };
+  | { ok: false; reason: 'invalid_number' | 'not_a_caller' | 'opted_out' | 'not_registered' | 'send_failed'; detail?: string };
 
 export class Messenger {
   constructor(
@@ -147,6 +149,12 @@ export class Messenger {
     body: string,
     record?: (sid: string | null, delivery: string) => Promise<void>,
   ): Promise<SendOutcome> {
+    // Rule 5: no live texts for a client whose texting registration isn't set up yet.
+    if (this.deps.sms.live && !client.phone.messagingServiceSid) {
+      this.deps.log.warn('sms_held_not_registered', { client_id: client.id });
+      await record?.(null, 'not sent: texting registration pending');
+      return { ok: false, reason: 'not_registered' };
+    }
     try {
       const res = await this.deps.sms.send({
         from: client.phone.twilioNumber,

@@ -28,6 +28,11 @@ export function clientWarnings(c: ClientConfig): { errors: string[]; warnings: s
   if (!isDemo && /@example\.(com|org|net)$/i.test(c.owner.email)) {
     warnings.push('The owner email is a made-up example.com address.');
   }
+  if (!isDemo && !c.phone.messagingServiceSid) {
+    warnings.push(
+      'No texting registration yet (phone.messagingServiceSid). Until it is added, this client\'s texts are held back; the owner still gets emails.',
+    );
+  }
   if (!c.faqs.length) warnings.push('No FAQs yet. Adding the 3-5 questions callers ask most makes the assistant more helpful.');
   if (!c.active) warnings.push('This client is paused (active: false): calls get a short message and a text-back only.');
   return { errors, warnings };
