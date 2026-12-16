@@ -51,8 +51,14 @@ export function createSqliteD1(path = ':memory:'): D1Database & { close(): void 
   const db = new DatabaseSync(path);
   // A file database may be shared by the local server and `npm run sim -- --save`: wait instead of failing.
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  // Like Cloudflare, remember which migration files already ran, so a saved local database
+  // (npm run local) gets each new file exactly once. 0001 is safe to run again on old databases.
+  db.exec('CREATE TABLE IF NOT EXISTS _sim_migrations (name TEXT PRIMARY KEY)');
+  const done = new Set(db.prepare('SELECT name FROM _sim_migrations').all().map((r) => String((r as { name: unknown }).name)));
   for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()) {
+    if (done.has(file)) continue;
     db.exec(readFileSync(join(MIGRATIONS_DIR, file), 'utf8'));
+    db.prepare('INSERT INTO _sim_migrations (name) VALUES (?)').run(file);
   }
   return {
     prepare: (sql: string) => new Statement(db, sql),

@@ -53,18 +53,108 @@ export interface CallRecord {
 
 export type CallPatch = Partial<Omit<CallRecord, 'id' | 'clientId' | 'ref' | 'createdAt'>>;
 
+export type MessagePurpose =
+  | 'textback'
+  | 'reply'
+  | 'safety'
+  | 'keyword_reply'
+  | 'inbound'
+  | 'review_request'
+  | 'review_reminder'
+  | 'lead_inquiry' // what the lead wrote on the form / in the email
+  | 'lead_first'
+  | 'lead_followup';
+
 export interface MessageRecord {
   id: string;
   clientId: string;
   callId: string | null;
   direction: 'in' | 'out';
-  purpose: 'textback' | 'reply' | 'safety' | 'keyword_reply' | 'inbound';
+  purpose: MessagePurpose;
+  /** The other person's phone number (or their email address when channel is "email"). */
   otherNumber: string;
   body: string;
   providerSid: string | null;
   delivery: string;
   createdAt: string;
+  /** sms (default), email, or form (the lead's own words from the website form). */
+  channel: 'sms' | 'email' | 'form';
+  leadId: string | null;
+  reviewId: string | null;
 }
+
+/** What you pass to addMessage: the add-on fields are optional (plain caller texts don't need them). */
+export type NewMessage = Omit<MessageRecord, 'channel' | 'leadId' | 'reviewId'> &
+  Partial<Pick<MessageRecord, 'channel' | 'leadId' | 'reviewId'>>;
+
+// ---------------------------------------------------------------------------
+// Add-on: Review Requests
+// ---------------------------------------------------------------------------
+
+export type ReviewSource = 'call' | 'lead' | 'form' | 'dashboard';
+/** pending = waiting to be sent; sending = being sent right now; not_sent = could not be texted. */
+export type ReviewStatus = 'pending' | 'sending' | 'sent' | 'not_sent';
+
+/**
+ * One review request for one finished job. On purpose there is no field for a rating, a mood or
+ * any other opinion: every customer gets the same text and the same link.
+ */
+export interface ReviewRequest {
+  id: string;
+  clientId: string;
+  token: string;
+  customerName: string | null;
+  customerPhone: string;
+  source: ReviewSource;
+  callId: string | null;
+  leadId: string | null;
+  status: ReviewStatus;
+  notSentReason: string | null;
+  nextActionAt: string | null;
+  sentAt: string | null;
+  reminderAttemptedAt: string | null;
+  reminderSentAt: string | null;
+  firstTappedAt: string | null;
+  lastTappedAt: string | null;
+  tapCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ReviewPatch = Partial<Pick<ReviewRequest, 'status' | 'notSentReason' | 'nextActionAt' | 'sentAt' | 'reminderSentAt'>>;
+
+// ---------------------------------------------------------------------------
+// Add-on: Lead Follow-Up
+// ---------------------------------------------------------------------------
+
+export type LeadStatus = 'new' | 'contacted' | 'replied' | 'booked' | 'stopped';
+export const LEAD_STATUSES: LeadStatus[] = ['new', 'contacted', 'replied', 'booked', 'stopped'];
+export type LeadSource = 'webhook' | 'email';
+
+export interface LeadRecord {
+  id: string;
+  clientId: string;
+  ref: string;
+  source: LeadSource;
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  message: string | null;
+  status: LeadStatus;
+  stopReason: 'opted_out' | 'owner_done' | null;
+  /** Automatic messages done so far. 0 = the first text is still to go. */
+  touches: number;
+  /** When the next automatic message is due. null = nothing scheduled. */
+  nextActionAt: string | null;
+  holdNote: string | null;
+  firstContactAt: string | null;
+  lastContactAt: string | null;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type LeadPatch = Partial<Omit<LeadRecord, 'id' | 'clientId' | 'ref' | 'source' | 'createdAt' | 'updatedAt' | 'touches'>>;
 
 export interface CallFilter {
   clientIds?: string[];
@@ -94,7 +184,7 @@ export interface Store {
   /** Calls started before the cutoff that still have no outcome (lost webhooks, AI never reported back). */
   listUnresolvedCalls(startedBeforeIso: string): Promise<CallRecord[]>;
 
-  addMessage(m: MessageRecord): Promise<void>;
+  addMessage(m: NewMessage): Promise<void>;
   listMessagesForCall(callId: string): Promise<MessageRecord[]>;
   lastTextbackTo(clientId: string, number: string): Promise<MessageRecord | null>;
   updateMessageDelivery(providerSid: string, delivery: string): Promise<void>;
@@ -103,6 +193,46 @@ export interface Store {
   removeOptOut(clientId: string, numberHash: string): Promise<void>;
   isOptedOut(clientId: string, numberHash: string): Promise<boolean>;
 
-  /** Deletes calls and texts older than the cutoff. Returns how many calls were deleted. */
+  // --- Review requests ---
+  createReviewRequest(r: Omit<ReviewRequest, 'createdAt' | 'updatedAt'>): Promise<ReviewRequest>;
+  getReviewRequest(id: string): Promise<ReviewRequest | null>;
+  getReviewRequestByToken(token: string): Promise<ReviewRequest | null>;
+  listReviewRequests(f: { clientIds: string[]; limit?: number }): Promise<ReviewRequest[]>;
+  /** The most recent request to this phone since `sinceIso` (so nobody is asked twice in a row). */
+  lastReviewRequestTo(clientId: string, phone: string, sinceIso: string): Promise<ReviewRequest | null>;
+  /** Requests whose next step (the request itself, or the one reminder) is due. */
+  listDueReviewRequests(nowIso: string): Promise<ReviewRequest[]>;
+  updateReviewRequest(id: string, patch: ReviewPatch): Promise<void>;
+  /** pending -> sending, exactly once. Returns true if this call won. */
+  claimReviewSend(id: string, nowIso: string): Promise<boolean>;
+  /** Marks the ONE reminder as attempted. False if one was already attempted, or the link was tapped. */
+  claimReviewReminder(id: string, nowIso: string): Promise<boolean>;
+  /** Counts a tap on the short link (and cancels the reminder). Returns the request, or null. */
+  recordReviewTap(token: string, nowIso: string): Promise<ReviewRequest | null>;
+  /** After STOP: nothing further is sent to this phone. */
+  cancelReviewRequestsFor(clientId: string, phone: string, nowIso: string): Promise<void>;
+  listMessagesForReview(reviewId: string): Promise<MessageRecord[]>;
+
+  // --- Leads ---
+  createLead(l: Omit<LeadRecord, 'ref' | 'createdAt' | 'updatedAt'> & { ref?: string }): Promise<LeadRecord>;
+  getLead(id: string): Promise<LeadRecord | null>;
+  getLeadByRef(clientId: string, ref: string): Promise<LeadRecord | null>;
+  listLeads(f: { clientIds: string[]; status?: LeadStatus | 'any'; limit?: number }): Promise<LeadRecord[]>;
+  /** The newest lead with this phone or email since `sinceIso`. */
+  findRecentLead(clientId: string, who: { phone?: string | null; email?: string | null }, sinceIso: string): Promise<LeadRecord | null>;
+  countLeadsSince(clientId: string, sinceIso: string): Promise<number>;
+  /** Leads still being followed up whose next automatic message is due. */
+  listDueLeads(nowIso: string): Promise<LeadRecord[]>;
+  updateLead(id: string, patch: LeadPatch): Promise<void>;
+  /**
+   * Takes the next automatic message for a lead, exactly once: only succeeds if the lead is still
+   * being followed up and nobody else has taken this step. Returns true if this call won.
+   */
+  claimLeadTouch(id: string, expectedTouches: number, nowIso: string): Promise<boolean>;
+  /** After STOP: every lead with this phone that is still open is stopped for good. Returns how many. */
+  stopLeadsFor(clientId: string, phone: string, nowIso: string): Promise<number>;
+  listMessagesForLead(leadId: string): Promise<MessageRecord[]>;
+
+  /** Deletes calls, texts, leads and review requests older than the cutoff. Returns how many calls were deleted. */
   deleteOlderThan(cutoffIso: string): Promise<number>;
 }

@@ -5,6 +5,18 @@ export interface OutgoingEmail {
   subject: string;
   text: string;
   html: string;
+  /** Where replies should go (emails to leads: the business, not our alerts address). */
+  replyTo?: string;
+  /** Show this name as the sender (emails to leads come "from" the business). The address stays ours. */
+  fromName?: string;
+}
+
+/** "Acme Air" + "Never Miss a Job <alerts@x.com>" -> "Acme Air <alerts@x.com>" */
+export function fromHeader(configuredFrom: string, fromName?: string): string {
+  if (!fromName) return configuredFrom;
+  const address = /<([^>]+)>/.exec(configuredFrom)?.[1] ?? configuredFrom.trim();
+  const name = fromName.replace(/[<>"\r\n]/g, '').trim();
+  return name ? `${name} <${address}>` : configuredFrom;
 }
 
 export interface EmailSender {
@@ -28,7 +40,14 @@ export class ResendEmail implements EmailSender {
     const res = await this.fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.opts.apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: this.opts.from, to: [email.to], subject: email.subject, text: email.text, html: email.html }),
+      body: JSON.stringify({
+        from: fromHeader(this.opts.from, email.fromName),
+        to: [email.to],
+        subject: email.subject,
+        text: email.text,
+        html: email.html,
+        ...(email.replyTo ? { reply_to: email.replyTo } : {}),
+      }),
     });
     const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
     if (!res.ok) throw new Error(`Resend error ${res.status}: ${data.message ?? 'unknown'}`);

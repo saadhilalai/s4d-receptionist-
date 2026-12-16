@@ -7,6 +7,9 @@
  * 4. Message bodies to callers are kept for the dashboard; owner alerts are not stored.
  * 5. With live texting on, a client's texts only go out once their own texting registration
  *    (A2P 10DLC Messaging Service) is in their config file. Unregistered texts get blocked or fined.
+ * 6. Add-on texts (review requests, lead follow-ups) only go to a customer or lead we have on record,
+ *    to the phone number on that record, and only during the client's texting hours (8 AM to 8 PM
+ *    local time by default). See textContact.
  */
 import type { EmailSender } from '../adapters/email';
 import type { SmsGateway } from '../adapters/sms/types';
@@ -17,16 +20,34 @@ import type { Email } from '../core/summary';
 import { newId, sha256Hex } from '../lib/crypto';
 import type { Logger } from '../lib/log';
 import { samePhone, toE164 } from '../lib/phone';
-import type { Clock } from '../lib/time';
-import type { CallRecord, MessageRecord, Store } from '../store/types';
+import { type Clock, withinTextHours } from '../lib/time';
+import type { CallRecord, LeadRecord, NewMessage, ReviewRequest, Store } from '../store/types';
 
 export const CALLER_CONTACT_WINDOW_DAYS = 30;
 
 export type CallerTextPurpose = 'textback' | 'reply' | 'safety' | 'keyword_reply';
 
-export type SendOutcome =
-  | { ok: true; sid: string | null }
-  | { ok: false; reason: 'invalid_number' | 'not_a_caller' | 'opted_out' | 'not_registered' | 'send_failed'; detail?: string };
+/** Add-on texts: review requests and lead follow-ups. */
+export type ContactTextPurpose = 'review_request' | 'review_reminder' | 'lead_first' | 'lead_followup';
+
+/** Who an add-on text is for. The record must already be in the database. */
+export type Contact = { lead: LeadRecord } | { review: ReviewRequest };
+
+export type SendFailure =
+  | 'invalid_number'
+  | 'not_a_caller'
+  | 'not_a_contact'
+  | 'opted_out'
+  | 'quiet_hours'
+  | 'not_registered'
+  | 'send_failed';
+
+export type SendOutcome = { ok: true; sid: string | null } | { ok: false; reason: SendFailure; detail?: string };
+
+export interface LeadEmail extends Email {
+  /** Where the lead's reply goes. */
+  replyTo?: string;
+}
 
 export class Messenger {
   constructor(
@@ -95,7 +116,7 @@ export class Messenger {
     // Rule 2: business name + STOP footer (the STOP confirmation must not ask them to reply STOP again).
     const text = opts.isOptOutConfirmation ? body : compliantSms(body, client.businessName);
     return this.send(client, number, text, async (sid, delivery) => {
-      const m: MessageRecord = {
+      const m: NewMessage = {
         id: newId(),
         clientId: client.id,
         callId: opts.call?.id ?? null,
@@ -109,6 +130,126 @@ export class Messenger {
       };
       await store.addMessage(m);
     });
+  }
+
+  /**
+   * Text a customer (review request) or a lead (follow-up). On top of the usual rules:
+   * - the person must be on record: a lead who gave us this phone number, or the customer of a
+   *   finished job. We re-read the record from the database, so a made-up one can't be passed in;
+   * - never outside the client's texting hours (the caller reschedules for the next morning);
+   * - never to a lead whose follow-ups were stopped.
+   */
+  async textContact(client: ClientConfig, contact: Contact, body: string, purpose: ContactTextPurpose): Promise<SendOutcome> {
+    const { store, clock, log } = this.deps;
+    let number: string | null;
+    let leadId: string | null = null;
+    let reviewId: string | null = null;
+    let callId: string | null = null;
+    if ('lead' in contact) {
+      const lead = await store.getLead(contact.lead.id);
+      if (!lead || lead.clientId !== client.id || !lead.phone || lead.status === 'stopped') {
+        log.warn('sms_blocked_not_a_contact', { client_id: client.id, purpose });
+        return { ok: false, reason: 'not_a_contact' };
+      }
+      number = toE164(lead.phone);
+      leadId = lead.id;
+    } else {
+      const review = await store.getReviewRequest(contact.review.id);
+      if (!review || review.clientId !== client.id) {
+        log.warn('sms_blocked_not_a_contact', { client_id: client.id, purpose });
+        return { ok: false, reason: 'not_a_contact' };
+      }
+      number = toE164(review.customerPhone);
+      reviewId = review.id;
+      leadId = review.leadId;
+      callId = review.callId;
+    }
+    if (!number) return { ok: false, reason: 'invalid_number' };
+
+    if (!withinTextHours(clock.now(), client.timeZone, client.customerTextHours)) {
+      log.info('sms_waiting_for_texting_hours', { client_id: client.id, purpose });
+      return { ok: false, reason: 'quiet_hours' };
+    }
+    if (await this.isOptedOut(client.id, number)) {
+      log.info('sms_skipped_opted_out', { client_id: client.id, to: number });
+      return { ok: false, reason: 'opted_out' };
+    }
+
+    const text = compliantSms(body, client.businessName);
+    const to = number;
+    return this.send(client, to, text, async (sid, delivery) => {
+      await store.addMessage({
+        id: newId(),
+        clientId: client.id,
+        callId,
+        direction: 'out',
+        purpose,
+        otherNumber: to,
+        body: text,
+        providerSid: sid,
+        delivery,
+        createdAt: clock.now().toISOString(),
+        channel: 'sms',
+        leadId,
+        reviewId,
+      });
+    });
+  }
+
+  /** One-way hash so the email opt-out list doesn't hold email addresses. */
+  static emailOptOutHash(clientId: string, email: string): Promise<string> {
+    return sha256Hex(`nmaj-optout-email:${clientId}:${email.trim().toLowerCase()}`);
+  }
+
+  async isEmailOptedOut(clientId: string, email: string): Promise<boolean> {
+    return this.deps.store.isOptedOut(clientId, await Messenger.emailOptOutHash(clientId, email));
+  }
+
+  async optOutEmail(clientId: string, email: string): Promise<void> {
+    await this.deps.store.addOptOut(clientId, await Messenger.emailOptOutHash(clientId, email), this.deps.clock.now().toISOString());
+  }
+
+  /**
+   * Email a lead, from the business. Only to the address the lead gave us, never after they
+   * unsubscribed, and never once their follow-ups were stopped. Kept in the lead's conversation.
+   */
+  async emailLead(client: ClientConfig, leadRef: LeadRecord, email: LeadEmail, purpose: 'lead_first' | 'lead_followup'): Promise<boolean> {
+    const { store, clock, log } = this.deps;
+    const lead = await store.getLead(leadRef.id);
+    if (!lead || lead.clientId !== client.id || !lead.email || lead.status === 'stopped') return false;
+    if (await this.isEmailOptedOut(client.id, lead.email)) return false;
+    let delivery: string;
+    let ok = true;
+    try {
+      await this.deps.email.send({
+        to: lead.email,
+        subject: email.subject,
+        text: email.text,
+        html: email.html,
+        replyTo: email.replyTo ?? client.owner.email,
+        fromName: client.businessName,
+      });
+      delivery = this.deps.email.live ? 'sent' : 'logged';
+    } catch (e) {
+      log.error('lead_email_failed', { client_id: client.id, error: String(e) });
+      delivery = 'failed';
+      ok = false;
+    }
+    await store.addMessage({
+      id: newId(),
+      clientId: client.id,
+      callId: null,
+      direction: 'out',
+      purpose,
+      otherNumber: lead.email,
+      body: `${email.subject}\n\n${email.text}`,
+      providerSid: null,
+      delivery,
+      createdAt: clock.now().toISOString(),
+      channel: 'email',
+      leadId: lead.id,
+    });
+    return ok;
   }
 
   /** Text the business owner (and, for urgent alerts, the extra on-call numbers). */

@@ -27,7 +27,17 @@ export interface Settings {
     clientPasswords: Record<string, string>;
   };
   googleCalendarEnabled: boolean;
+  /**
+   * Add-ons (Review Requests, Lead Follow-Up): one secret that the private links are made from
+   * (each client's lead form address, lead email address and "job done" form). ADDONS_SECRET.
+   */
+  addonsSecret: string;
+  /** Add-on: the email domain that receives forwarded lead emails, e.g. "leads.your-domain.com". Empty = off. */
+  leadsEmailDomain: string;
 }
+
+/** Used only when TEST_MODE is on and no ADDONS_SECRET is set (simulator, tests). */
+export const TEST_ADDONS_SECRET = 'test-mode-addons-secret-not-for-production';
 
 /** Used only when TEST_MODE is on and no Twilio token is set (simulator, tests). */
 export const TEST_TWILIO_AUTH_TOKEN = 'test_auth_token_not_secret';
@@ -95,13 +105,17 @@ export function loadSettings(env: Env, clientIds: string[] = []): Settings {
       clientPasswords,
     },
     googleCalendarEnabled: bool(env, 'GOOGLE_CALENDAR_ENABLED', false),
+    addonsSecret: str(env, 'ADDONS_SECRET') || (testMode ? TEST_ADDONS_SECRET : ''),
+    leadsEmailDomain: str(env, 'LEADS_EMAIL_DOMAIN').toLowerCase().replace(/^@/, ''),
   };
 }
 
 /** Problems that would stop a live deployment from working. Shown by the health check. */
-export function liveReadinessProblems(s: Settings): string[] {
+export function liveReadinessProblems(s: Settings, opts: { addonsInUse?: boolean } = {}): string[] {
   const p: string[] = [];
   if (s.testMode) return p;
+  if (opts.addonsInUse && s.addonsSecret.length < 32)
+    p.push('ADDONS_SECRET must be at least 32 characters (a client has Review Requests or Lead Follow-Up switched on)');
   if (!/^https:\/\//.test(s.publicBaseUrl)) p.push('PUBLIC_BASE_URL must start with https://');
   if (!s.twilio.accountSid || !s.twilio.authToken) p.push('TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required');
   if (s.voiceWebhookToken.length < 16) p.push('VOICE_WEBHOOK_TOKEN must be at least 16 characters');

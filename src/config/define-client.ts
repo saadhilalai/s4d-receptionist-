@@ -7,6 +7,13 @@ export const DEFAULT_TIME_ZONE = 'America/Chicago';
 export const DEFAULT_TEXT_BACK =
   "Hi, this is {business}. Sorry we missed your call. How can we help? Reply here or we'll call you back shortly. Reply STOP to opt out.";
 
+/** Review requests and lead follow-up texts only go out between these local times. */
+export const DEFAULT_CUSTOMER_TEXT_HOURS = { start: '08:00', end: '20:00' };
+export const DEFAULT_REVIEW_REMINDER_DAYS = 3;
+export const DEFAULT_FOLLOW_UP_DAYS = [1, 3, 7];
+/** We have this many different follow-up messages, so a lead never gets the same one twice. */
+export const MAX_FOLLOW_UPS = 5;
+
 export const RECORDING_NOTICE = 'This call may be recorded.';
 
 export const DEFAULT_PHONE_RULES = [
@@ -67,7 +74,29 @@ export function defineClient(input: ClientInput): ClientConfig {
       provider: input.ai?.provider,
       agentId: input.ai?.agentId,
     },
+    customerTextHours: {
+      start: input.customerTextHours?.start ?? DEFAULT_CUSTOMER_TEXT_HOURS.start,
+      end: input.customerTextHours?.end ?? DEFAULT_CUSTOMER_TEXT_HOURS.end,
+    },
+    reviews: {
+      enabled: input.reviews?.enabled ?? false,
+      googleReviewUrl: input.reviews?.googleReviewUrl?.trim() ?? '',
+      reminderAfterDays: input.reviews?.reminderAfterDays ?? DEFAULT_REVIEW_REMINDER_DAYS,
+    },
+    leadFollowUp: {
+      enabled: input.leadFollowUp?.enabled ?? false,
+      followUpDays: input.leadFollowUp?.followUpDays ?? DEFAULT_FOLLOW_UP_DAYS,
+      thankYouUrl: input.leadFollowUp?.thankYouUrl?.trim() || undefined,
+    },
   };
+}
+
+function isHttpsUrl(s: string): boolean {
+  try {
+    return new URL(s).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -137,6 +166,29 @@ export function validateClient(c: ClientConfig): string[] {
 
   if (c.booking.googleCalendar.enabled)
     p('booking.googleCalendar.enabled is true, but calendar sync is not built yet (planned for v2). Set it to false.');
+
+  try {
+    const start = hhmmToMinutes(c.customerTextHours.start);
+    const end = hhmmToMinutes(c.customerTextHours.end);
+    if (start >= end) p('customerTextHours: start must be before end');
+    if (start < 8 * 60 || end > 21 * 60) p('customerTextHours must stay between 08:00 and 21:00 (texting people at night is not allowed)');
+  } catch (e) {
+    p(`customerTextHours: ${(e as Error).message}`);
+  }
+
+  if (c.reviews.enabled) {
+    if (!c.reviews.googleReviewUrl) p('reviews.enabled is true, but reviews.googleReviewUrl (the Google review link) is missing');
+    else if (!isHttpsUrl(c.reviews.googleReviewUrl)) p('reviews.googleReviewUrl must be a full link starting with https://');
+  }
+  const rd = c.reviews.reminderAfterDays;
+  if (!Number.isInteger(rd) || rd < 1 || rd > 14) p('reviews.reminderAfterDays must be a whole number from 1 to 14');
+
+  const days = c.leadFollowUp.followUpDays;
+  if (days.length > MAX_FOLLOW_UPS) p(`leadFollowUp.followUpDays can have at most ${MAX_FOLLOW_UPS} follow-ups`);
+  if (days.some((d) => !Number.isInteger(d) || d < 1 || d > 60)) p('leadFollowUp.followUpDays must be whole numbers from 1 to 60');
+  if (days.some((d, i) => i > 0 && d <= days[i - 1]!)) p('leadFollowUp.followUpDays must go up, like [1, 3, 7]');
+  if (c.leadFollowUp.thankYouUrl !== undefined && !isHttpsUrl(c.leadFollowUp.thankYouUrl))
+    p('leadFollowUp.thankYouUrl must be a full link starting with https://');
 
   if (!c.ai.enabled && !c.textBack.enabled) p('ai.enabled and textBack.enabled are both off; the client would get nothing');
 

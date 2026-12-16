@@ -86,3 +86,46 @@ export function isValidTimeZone(tz: string): boolean {
 export function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60_000);
 }
+
+/** Local-time window in which texts to customers and leads may be sent, e.g. 08:00 to 20:00. */
+export interface TextHours {
+  start: string;
+  end: string;
+}
+
+/** True if `date` falls inside the allowed texting hours in that time zone (start included, end not). */
+export function withinTextHours(date: Date, timeZone: string, hours: TextHours): boolean {
+  const m = localParts(date, timeZone).minutes;
+  return m >= hhmmToMinutes(hours.start) && m < hhmmToMinutes(hours.end);
+}
+
+/**
+ * The first moment at or after `date` when texting is allowed: `date` itself during the day,
+ * otherwise the next morning's start time. Works across daylight-saving changes.
+ */
+export function nextTextTime(date: Date, timeZone: string, hours: TextHours): Date {
+  const start = hhmmToMinutes(hours.start);
+  const end = hhmmToMinutes(hours.end);
+  let d = new Date(date);
+  let jumped = false;
+  // Normally one pass. On the two daylight-saving days the first jump can land an hour off, so check again.
+  for (let i = 0; i < 4; i++) {
+    const m = localParts(d, timeZone).minutes;
+    if (m >= start && m < end) {
+      // Landed an hour late (clocks went forward overnight): step back to the start time.
+      if (jumped && m > start) {
+        const earlier = new Date(d.getTime() - (m - start) * 60_000);
+        if (earlier.getTime() >= date.getTime() && localParts(earlier, timeZone).minutes === start) return earlier;
+      }
+      return d;
+    }
+    const wait = m < start ? start - m : 1440 - m + start;
+    d = new Date(Math.floor(d.getTime() / 60_000) * 60_000 + wait * 60_000);
+    jumped = true;
+  }
+  return d;
+}
+
+export function addDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * 86_400_000);
+}

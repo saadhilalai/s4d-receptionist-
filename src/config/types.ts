@@ -130,12 +130,43 @@ export interface ClientInput {
     agentId?: string;
   };
 
+  /**
+   * When review requests and lead follow-up texts may go out, in the business's local time.
+   * Default: 8 AM to 8 PM. Anything due outside these hours waits for the next morning.
+   */
+  customerTextHours?: { start?: string; end?: string };
+
+  /**
+   * ADD-ON: Review Requests. When the owner marks a job done, the customer gets one short text
+   * with a link to the business's Google review page, and at most ONE reminder.
+   * Every customer gets the same request. There is no way to ask how they felt first.
+   */
+  reviews?: {
+    enabled?: boolean;
+    /** The business's "write a review" link from their Google Business Profile. */
+    googleReviewUrl?: string;
+    /** Days to wait before the one reminder, if they haven't tapped the link. Default 3. */
+    reminderAfterDays?: number;
+  };
+
+  /**
+   * ADD-ON: Lead Follow-Up. New leads from the website form or forwarded emails get a text and
+   * an email right away, then follow-ups until they reply, book, opt out or the owner marks them done.
+   */
+  leadFollowUp?: {
+    enabled?: boolean;
+    /** Days after the lead came in to send each follow-up. Default [1, 3, 7]. Up to 5. */
+    followUpDays?: number[];
+    /** Optional: page on the business's website to show after their form is submitted. */
+    thankYouUrl?: string;
+  };
+
   /** Free-form internal notes (never shown to callers). */
   notes?: string;
 }
 
 /** A client config with all defaults filled in. */
-export interface ClientConfig extends Omit<ClientInput, 'active' | 'timeZone' | 'afterHours' | 'phoneRules' | 'faqs' | 'greeting' | 'languages' | 'booking' | 'urgent' | 'textBack' | 'ai' | 'spokenName' | 'services' | 'phone' | 'owner'> {
+export interface ClientConfig extends Omit<ClientInput, 'active' | 'timeZone' | 'afterHours' | 'phoneRules' | 'faqs' | 'greeting' | 'languages' | 'booking' | 'urgent' | 'textBack' | 'ai' | 'spokenName' | 'services' | 'phone' | 'owner' | 'customerTextHours' | 'reviews' | 'leadFollowUp'> {
   active: boolean;
   spokenName: string;
   timeZone: string;
@@ -169,4 +200,7 @@ export interface ClientConfig extends Omit<ClientInput, 'active' | 'timeZone' | 
   };
   textBack: { enabled: boolean; message: string };
   ai: { enabled: boolean; provider?: VoiceProviderName; agentId?: string };
+  customerTextHours: { start: string; end: string };
+  reviews: { enabled: boolean; googleReviewUrl: string; reminderAfterDays: number };
+  leadFollowUp: { enabled: boolean; followUpDays: number[]; thankYouUrl?: string };
 }
