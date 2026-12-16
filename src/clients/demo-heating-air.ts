@@ -107,5 +107,18 @@ export default defineClient({
 
   ai: { enabled: true },
 
+  // Add-on: Review Requests. The link is made up (a real client's comes from their Google Business Profile).
+  reviews: {
+    enabled: true,
+    googleReviewUrl: 'https://g.page/r/EXAMPLE-demo-heating-air/review',
+    reminderAfterDays: 3,
+  },
+
+  // Add-on: Lead Follow-Up. Follow-ups go out 1, 3 and 7 days after the lead comes in.
+  leadFollowUp: {
+    enabled: true,
+    followUpDays: [1, 3, 7],
+  },
+
   notes: 'Fictional demo business. Safe to show prospects.',
 });

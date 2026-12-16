@@ -92,5 +92,22 @@ export default defineClient({
 
   ai: { enabled: true }, // false = text-back only, no AI receptionist
 
+  // ADD-ON: Review Requests (+$99/month). Remove the // from these lines if they bought it.
+  // reviews: {
+  //   enabled: true,
+  //   googleReviewUrl: 'https://g.page/r/XXXXXXXX/review', // FILL IN: their Google "write a review" link
+  //   reminderAfterDays: 3, // one reminder if they haven't tapped the link; never a second
+  // },
+
+  // ADD-ON: Lead Follow-Up. Remove the // from these lines if they bought it.
+  // leadFollowUp: {
+  //   enabled: true,
+  //   followUpDays: [1, 3, 7], // days after the lead comes in
+  //   // thankYouUrl: 'https://their-website.com/thank-you', // optional page shown after their form is sent
+  // },
+
+  // Review requests and lead follow-up texts only go out between these local times (default 8 AM to 8 PM).
+  // customerTextHours: { start: '08:00', end: '20:00' },
+
   notes: '',
 });

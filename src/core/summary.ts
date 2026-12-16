@@ -112,13 +112,21 @@ export function ownerUrgentSms(
   return compliantSms(lines.join('\n'), client.businessName);
 }
 
-export function ownerForwardSms(client: ClientConfig, call: CallRecord | null, from: string, body: string): string {
-  const ref = call ? ` [${call.ref}]` : '';
-  const name = call?.callerName ? ` (${call.callerName})` : '';
-  return compliantSms(
-    `${client.businessName}: Text from ${formatPhone(from)}${name}${ref}:\n"${clip(body, 300)}"\nPlease call or text them back.`,
-    client.businessName,
-  );
+/** `lead`: set when the text came from a website/email lead (their code and name are shown instead). */
+export function ownerForwardSms(
+  client: ClientConfig,
+  call: CallRecord | null,
+  from: string,
+  body: string,
+  lead?: { ref: string; name: string | null } | null,
+): string {
+  const ref = lead ? ` [${lead.ref}]` : call ? ` [${call.ref}]` : '';
+  const who = lead?.name ?? call?.callerName;
+  const name = who ? ` (${who})` : '';
+  const tail = lead
+    ? `Follow-ups stopped. Please call or text them back. Text BOOKED ${lead.ref} when booked.`
+    : 'Please call or text them back.';
+  return compliantSms(`${client.businessName}: Text from ${formatPhone(from)}${name}${ref}:\n"${clip(body, 300)}"\n${tail}`, client.businessName);
 }
 
 export function ownerCommandReply(client: ClientConfig, text: string): string {
@@ -175,8 +183,9 @@ export function ownerForwardEmail(
   sms: string,
   urgent: boolean,
   notSentReason: string,
+  lead?: { ref: string } | null,
 ): Email {
-  const ref = call ? ` [${call.ref}]` : '';
+  const ref = lead ? ` [${lead.ref}]` : call ? ` [${call.ref}]` : '';
   return textAsEmail(`${urgent ? 'URGENT: ' : ''}Text from ${formatPhone(from)}${ref} - ${client.businessName}`, sms, notSentReason);
 }
 

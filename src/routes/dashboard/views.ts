@@ -30,8 +30,13 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:8px 12px;margin:0}dt{color:v
 .chat{display:flex;flex-direction:column;gap:6px}.msg{max-width:80%;padding:8px 12px;border-radius:12px;white-space:pre-wrap}.msg small{display:block;font-size:11px;opacity:.7;margin-bottom:2px}
 .msg.assistant,.msg.out{background:#eef0f3;align-self:flex-start}.msg.caller,.msg.in{background:var(--blue-bg);align-self:flex-end}
 .empty{color:var(--muted);text-align:center;padding:32px}.login{max-width:360px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px}
-input[type=password]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;margin:8px 0 12px}.err{color:var(--red);font-size:14px}
-@media (max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:minmax(0,1fr);gap:4px}.badges{justify-content:flex-start}dl{grid-template-columns:1fr}dt{font-size:12px;margin-top:6px}}
+input[type=password],input[type=text],input[type=tel],select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;margin:8px 0 12px;background:#fff}.err{color:var(--red);font-size:14px}
+label.check{display:flex;gap:8px;align-items:flex-start;margin:4px 0 14px;font-size:14px}label.check input{margin-top:3px}
+nav.tabs{display:flex;gap:4px;background:var(--card);border-bottom:1px solid var(--line);padding:0 12px;overflow-x:auto}nav.tabs a{padding:10px 12px;text-decoration:none;color:var(--muted);font-weight:600;border-bottom:3px solid transparent;white-space:nowrap}
+nav.tabs a.on{color:var(--ink);border-bottom-color:var(--brand)}.b-contacted{background:var(--blue-bg);color:var(--brand)}.b-replied{background:var(--amber-bg);color:var(--amber)}.b-stopped{background:#eef0f3;color:var(--muted)}
+.b-yes{background:var(--green-bg);color:var(--green)}.b-no{background:#eef0f3;color:var(--muted)}.note{color:var(--muted);font-size:13px}.copy{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;display:block;margin:4px 0 10px}
+.row.r3{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}.cell small{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+@media (max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}.row,.row.r3{grid-template-columns:minmax(0,1fr);gap:4px}.badges{justify-content:flex-start}dl{grid-template-columns:1fr}dt{font-size:12px;margin-top:6px}}
 `;
 
 export function page(title: string, body: string, opts: { testMode: boolean; header?: string }): string {
@@ -41,9 +46,23 @@ ${opts.testMode ? '<div class="test">TEST MODE: no real texts, emails or AI call
 ${opts.header ?? ''}<main>${body}</main></body></html>`;
 }
 
-export function headerBar(scopeLabel: string): string {
+/** Which add-on tabs to show, and which page we're on. Leave out for a calls-only dashboard. */
+export interface Nav {
+  active: 'calls' | 'leads' | 'reviews';
+  leads: boolean;
+  reviews: boolean;
+}
+
+export function headerBar(scopeLabel: string, nav?: Nav): string {
+  const tab = (key: Nav['active'], href: string, label: string) => `<a class="${nav?.active === key ? 'on' : ''}" href="${href}">${label}</a>`;
+  const tabs =
+    nav && (nav.leads || nav.reviews)
+      ? `<nav class="tabs">${tab('calls', '/dashboard', 'Calls')}${nav.leads ? tab('leads', '/dashboard/leads', 'Leads') : ''}${
+          nav.reviews ? tab('reviews', '/dashboard/reviews', 'Reviews') : ''
+        }</nav>`
+      : '';
   return `<header><div><div class="brand">Never Miss a Job</div><div class="who">${esc(scopeLabel)}</div></div>
-<form method="post" action="/dashboard/logout"><button class="btn" type="submit">Log out</button></form></header>`;
+<form method="post" action="/dashboard/logout"><button class="btn" type="submit">Log out</button></form></header>${tabs}`;
 }
 
 export function loginPage(opts: { testMode: boolean; error?: string; next: string; disabled?: string }): string {
@@ -89,6 +108,7 @@ export function listPage(opts: {
   showClient: boolean;
   filters: ListFilters;
   stats: { today: number; missedToday: number; urgentOpen: number; open: number };
+  nav?: Nav;
 }): string {
   const { calls, clients, filters } = opts;
   const q = (view: string) => `/dashboard?view=${view}${filters.client ? `&client=${encodeURIComponent(filters.client)}` : ''}`;
@@ -132,11 +152,11 @@ export function listPage(opts: {
 <div class="stat"><b>${s.missedToday}</b><span>Missed today</span></div><div class="stat"><b>${s.open}</b><span>Need a call back</span></div>
 <div class="stat"><b>${s.urgentOpen}</b><span>Urgent, not called back</span></div></div>
 ${clientChips}<div class="filters">${chips}</div><div class="list">${rows}</div>`;
-  return page('Calls - Never Miss a Job', body, { testMode: opts.testMode, header: headerBar(opts.scopeLabel) });
+  return page('Calls - Never Miss a Job', body, { testMode: opts.testMode, header: headerBar(opts.scopeLabel, opts.nav) });
 }
 
 /** A text's delivery status in plain English ("logged" and held texts never reached a phone). */
-function deliveryLabel(delivery: string): string {
+export function deliveryLabel(delivery: string): string {
   if (delivery === 'logged') return 'Not sent: texts are only being recorded';
   if (delivery.startsWith('not sent')) return `Not sent: ${delivery.replace(/^not sent:\s*/, '')}`;
   if (delivery === 'failed' || delivery === 'undelivered') return `NOT delivered (${delivery})`;
@@ -150,6 +170,11 @@ export function detailPage(opts: {
   client: ClientConfig;
   messages: MessageRecord[];
   saved?: boolean;
+  nav?: Nav;
+  /** Add-on: show the "Job done" button (the client has Review Requests on). */
+  canRequestReview?: boolean;
+  /** One line about what just happened with a review request. */
+  reviewNote?: string;
 }): string {
   const { call: c, client, messages } = opts;
   const tz = client.timeZone;
@@ -191,14 +216,21 @@ export function detailPage(opts: {
 
   const body = `<p><a href="/dashboard">&larr; All calls</a></p>
 ${opts.saved ? '<div class="flag" style="background:var(--green-bg);color:var(--green)">Saved.</div>' : ''}
+${opts.reviewNote ? `<div class="flag" style="background:var(--blue-bg);color:var(--brand)">${esc(opts.reviewNote)}</div>` : ''}
 ${c.urgency === 'safety' ? `<div class="alert">SAFETY HAZARD: ${esc(c.urgentReason ?? '')}. The caller was told to get safe and call 911 / the gas company first.</div>` : ''}
 ${c.urgency === 'urgent' ? `<div class="alert">URGENT: ${esc(c.urgentReason ?? '')}</div>` : ''}
 <div class="card"><h1>${esc(c.callerName ?? formatPhone(number))}</h1><div class="badges" style="justify-content:flex-start">${outcomeBadge(c)}${statusBadge(c)}</div>
-<div class="actions">${number ? `<a class="btn primary" href="tel:${esc(number)}">Call ${esc(formatPhone(number))}</a>` : ''}${statusButtons}</div></div>
+<div class="actions">${number ? `<a class="btn primary" href="tel:${esc(number)}">Call ${esc(formatPhone(number))}</a>` : ''}${statusButtons}</div>
+${
+  opts.canRequestReview && number
+    ? `<form method="post" action="/dashboard/calls/${esc(c.id)}/job-done" class="actions"><button class="btn" type="submit">Job done: send review request</button></form>
+<p class="note" style="margin:6px 0 0">Sends this customer one text asking for a Google review. Mark every finished job, not only the happy ones.</p>`
+    : ''
+}</div>
 ${c.reviewFlags.map((f) => `<div class="flag">${esc(f)}</div>`).join('')}
 <div class="card"><h2>Details</h2><dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
 ${c.summary ? `<div class="card"><h2>Summary</h2><p style="margin:0">${esc(c.summary)}</p></div>` : ''}
 <div class="card"><h2>Transcript</h2>${transcript}${c.recordingUrl ? `<p><a href="${esc(c.recordingUrl)}" rel="noreferrer" target="_blank">Listen to the recording</a> (kept by the AI provider)</p>` : ''}</div>
 ${texts}`;
-  return page(`${c.callerName ?? 'Call'} - Never Miss a Job`, body, { testMode: opts.testMode, header: headerBar(opts.scopeLabel) });
+  return page(`${c.callerName ?? 'Call'} - Never Miss a Job`, body, { testMode: opts.testMode, header: headerBar(opts.scopeLabel, opts.nav) });
 }

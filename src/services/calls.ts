@@ -45,6 +45,8 @@ import { type Clock, localParts } from '../lib/time';
 import { twiml } from '../lib/xml';
 import type { Settings } from '../settings';
 import type { CallRecord, CallStatus, MissedReason, Store } from '../store/types';
+import type { LeadService } from './leads';
+import { jobDoneMessage, type ReviewService } from './reviews';
 import type { Messenger, SendOutcome } from './messenger';
 
 /** Fewer caller words than this = the caller hung up without really talking. */
@@ -62,6 +64,9 @@ export interface CallServiceDeps {
   clients: ClientRegistry;
   store: Store;
   messenger: Messenger;
+  /** Add-ons. */
+  reviews: ReviewService;
+  leads: LeadService;
   voice: VoiceAdapters;
   calendar: CalendarSync;
   clock: Clock;
@@ -555,7 +560,7 @@ export class CallService {
   // =====================================================================
 
   async inboundSms(p: { from: string; to: string; body: string; messageSid: string }): Promise<void> {
-    const { clients, store, messenger, clock, log } = this.d;
+    const { clients, store, messenger, clock, log, leads, reviews } = this.d;
     const client = clients.byTwilioNumber(p.to);
     const from = toE164(p.from);
     if (!client || !from) return;
@@ -565,6 +570,9 @@ export class CallService {
 
     const since = new Date(clock.now().getTime() - 30 * 86_400_000).toISOString();
     const recentCall = await store.findRecentCallFrom(client.id, from, since);
+    // Add-ons: is this a lead we're following up with, or a customer we asked for a review?
+    const lead = await leads.leadForPhone(client, from);
+    const review = await store.lastReviewRequestTo(client.id, from, since);
     await store.addMessage({
       id: newId(),
       clientId: client.id,
@@ -576,11 +584,16 @@ export class CallService {
       providerSid: p.messageSid || null,
       delivery: 'received',
       createdAt: clock.now().toISOString(),
+      leadId: lead?.id ?? null,
+      reviewId: review?.id ?? null,
     });
 
     const keyword = classifyKeyword(body);
     if (keyword === 'stop') {
       await messenger.optOut(client.id, from);
+      // STOP also ends lead follow-ups and any review request or reminder still to come.
+      await leads.optedOut(client, from);
+      await reviews.stopFor(client.id, from);
       log.info('opt_out', { client_id: client.id, from });
       await messenger.textCaller(client, from, optOutConfirmText(client), 'keyword_reply', {
         call: recentCall,
@@ -600,18 +613,21 @@ export class CallService {
     }
 
     // A real reply: pass it to the owner. We don't auto-reply to normal messages.
+    // If it's from a lead, their follow-ups stop the moment they reply.
+    const openLead = lead && (lead.status === 'new' || lead.status === 'contacted' || lead.status === 'replied') ? lead : null;
+    if (lead) await leads.replied(lead);
     const month = localParts(clock.now(), client.timeZone).month;
     const urgency = detectUrgency(body, { month, ...client.urgent });
     if (urgency.level === 'safety') {
       await messenger.textCaller(client, from, safetyText(client), 'safety', { call: recentCall, inboundJustReceived: true });
     }
     const urgent = urgency.level !== 'none';
-    const forward = ownerForwardSms(client, recentCall, from, body);
+    const forward = ownerForwardSms(client, recentCall, from, body, openLead);
     const sms = urgent ? `URGENT - ${forward}` : forward;
     const sent = await messenger.textOwner(client, sms, { urgent });
     // Didn't reach the owner's cell (e.g. texting registration still pending): email it now instead.
     const notDelivered = this.ownerTextNotDelivered(sent);
-    if (notDelivered) await messenger.emailOwner(client, ownerForwardEmail(client, recentCall, from, sms, urgent, notDelivered));
+    if (notDelivered) await messenger.emailOwner(client, ownerForwardEmail(client, recentCall, from, sms, urgent, notDelivered, openLead));
     if (recentCall && urgency.level !== 'none') {
       const merged = mergeUrgency(
         recentCall.urgency !== 'none' ? { level: recentCall.urgency, reasons: recentCall.urgentReason ? [recentCall.urgentReason] : [] } : NO_URGENCY,
@@ -623,9 +639,15 @@ export class CallService {
     }
   }
 
-  /** The owner can text the assistant number: "BOOKED K7Q2" / "CALLED K7Q2". */
+  /**
+   * The owner can text the assistant number:
+   *   BOOKED K7Q2 / CALLED K7Q2     update a call
+   *   DONE K7Q2                     the job is finished: send that customer a review request
+   *   BOOKED L7Q2K / DONE L7Q2K     a lead is booked / dealt with (both stop the follow-ups)
+   * Call codes are 4 characters; lead codes are 5 and start with L.
+   */
   private async ownerCommand(client: ClientConfig, body: string): Promise<void> {
-    const { store, messenger } = this.d;
+    const { store, messenger, leads, reviews } = this.d;
     const reply = (t: string) => messenger.textOwner(client, ownerCommandReply(client, t));
 
     const keyword = classifyKeyword(body);
@@ -639,18 +661,56 @@ export class CallService {
       return;
     }
 
-    const m = /^\s*(booked|book|called back|called|callback|new|reopen)\s*#?\[?([a-z0-9]{4})\]?\s*\.?\s*$/i.exec(body);
+    const m = /^\s*(booked|book|called back|called|callback|new|reopen|done|finished|completed|complete)\s*#?\[?([a-z0-9]{4,5})\]?\s*\.?\s*$/i.exec(body);
     if (!m) {
-      await reply('To update a call, text BOOKED or CALLED and the 4-letter code. Example: BOOKED K7Q2');
+      await reply(
+        `To update a call, text BOOKED or CALLED and the 4-letter code. Example: BOOKED K7Q2${
+          client.reviews.enabled ? '. When a job is finished, text DONE and the code to send a review request.' : ''
+        }`,
+      );
       return;
     }
     const word = m[1]!.toLowerCase();
-    const status: CallStatus = word.startsWith('book') ? 'booked' : word === 'new' || word === 'reopen' ? 'new' : 'called_back';
-    const call = await store.getCallByRef(client.id, m[2]!.toUpperCase());
-    if (!call) {
-      await reply(`Couldn't find a call with code ${m[2]!.toUpperCase()}.`);
+    const code = m[2]!.toUpperCase();
+    const done = /^(done|finished|complete)/.test(word);
+
+    if (code.length === 5) {
+      const lead = code.startsWith('L') ? await store.getLeadByRef(client.id, code) : null;
+      if (!lead) {
+        await reply(`Couldn't find a lead with code ${code}.`);
+        return;
+      }
+      const who = lead.name ?? (lead.phone ? formatPhone(lead.phone) : (lead.email ?? 'this lead'));
+      if (word.startsWith('book')) {
+        await leads.markBooked(lead);
+        await reply(`Got it. [${lead.ref}] ${who} is marked booked. Follow-ups stopped.`);
+      } else if (done) {
+        await leads.markDone(lead);
+        await reply(`Got it. [${lead.ref}] ${who} is marked done. Follow-ups stopped.`);
+      } else {
+        await reply(`For a lead, text BOOKED ${lead.ref} when it's booked, or DONE ${lead.ref} to stop the follow-ups.`);
+      }
       return;
     }
+
+    const call = await store.getCallByRef(client.id, code);
+    if (!call) {
+      await reply(`Couldn't find a call with code ${code}.`);
+      return;
+    }
+    if (done) {
+      // Job finished: the customer gets the same review request as every other customer.
+      const result = await reviews.jobDone(client, {
+        name: call.callerName,
+        phone: call.callbackNumber ?? call.callerNumber,
+        source: 'call',
+        callId: call.id,
+      });
+      if (result.ok) await store.updateCall(call.id, { status: 'booked' });
+      await reply(`[${call.ref}] ${jobDoneMessage(client, call.callerName, result)}`);
+      return;
+    }
+    const status: CallStatus = word.startsWith('book') ? 'booked' : word === 'new' || word === 'reopen' ? 'new' : 'called_back';
     await store.updateCall(call.id, { status });
     const label = status === 'booked' ? 'booked' : status === 'called_back' ? 'called back' : 'new';
     await reply(`Got it. [${call.ref}] ${call.callerName ?? formatPhone(call.callerNumber)} is marked ${label}.`);
@@ -663,6 +723,13 @@ export class CallService {
   // =====================================================================
   // Every 5 minutes (Cloudflare cron)
   // =====================================================================
+
+  /** Everything the 5-minute job does: tidy up calls, then send add-on messages that have come due. */
+  async everyFiveMinutes(): Promise<void> {
+    await this.sweep();
+    await this.d.reviews.processDue();
+    await this.d.leads.processDue();
+  }
 
   async sweep(): Promise<{ resolved: number; deleted: number }> {
     const { store, clock, settings, log } = this.d;

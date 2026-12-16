@@ -10,6 +10,11 @@
  *   POST /twilio/sms-status     Twilio: delivery receipts for our texts
  *   POST /voice/:provider/events?token=...   AI company: call ended / analyzed
  *   POST /voice/:provider/tool?token=...     AI company: mid-call "flag_urgent"
+ *   GET  /r/:token              Add-on: review short link (counts the tap, redirects to Google)
+ *   POST /leads/:client/:code   Add-on: new lead from a website form
+ *   GET  /done/:client/:code    Add-on: the owner's "job done" form
+ *   GET  /l/stop/:lead.:code    Add-on: "stop these emails" link for leads
+ *   (email)                     Add-on: forwarded lead emails arrive through Cloudflare Email Routing
  *   GET  /dashboard...          The owner/agency dashboard (password protected)
  *   GET  /health                Quick status check
  */
@@ -24,9 +29,12 @@ import type { Logger } from './lib/log';
 import type { Clock } from './lib/time';
 import { isValidTwilioSignature } from './lib/twilio-signature';
 import { twiml } from './lib/xml';
+import { handleAddonRoute } from './routes/addons';
 import { handleDashboard } from './routes/dashboard';
 import { CallService } from './services/calls';
+import { LeadService } from './services/leads';
 import { Messenger } from './services/messenger';
+import { ReviewService } from './services/reviews';
 import { liveReadinessProblems, type Settings } from './settings';
 import type { Store } from './store/types';
 
@@ -45,7 +53,9 @@ export interface AppDeps {
 export interface App {
   fetch(req: Request, defer?: (p: Promise<unknown>) => void): Promise<Response>;
   scheduled(defer?: (p: Promise<unknown>) => void): Promise<void>;
-  services(defer?: (p: Promise<unknown>) => void): { calls: CallService; messenger: Messenger };
+  /** An email arrived at the lead address (Cloudflare Email Routing). False = not one of our addresses. */
+  inboundEmail(msg: { to: string; raw: string }): Promise<boolean>;
+  services(defer?: (p: Promise<unknown>) => void): { calls: CallService; messenger: Messenger; reviews: ReviewService; leads: LeadService };
 }
 
 const PROVIDERS: VoiceProviderName[] = ['retell', 'vapi', 'elevenlabs', 'fake'];
@@ -74,8 +84,11 @@ export function createApp(deps: AppDeps): App {
       log,
       statusCallbackUrl: `${settings.publicBaseUrl}/twilio/sms-status`,
     });
-    const calls = new CallService({ ...deps, messenger, defer });
-    return { calls, messenger };
+    const shared = { settings, clients: deps.clients, store: deps.store, messenger, clock: deps.clock, log };
+    const reviews = new ReviewService(shared);
+    const leads = new LeadService(shared);
+    const calls = new CallService({ ...deps, messenger, reviews, leads, defer });
+    return { calls, messenger, reviews, leads };
   }
 
   /** Reads a Twilio webhook and checks its signature. Returns null if it's not really from Twilio. */
@@ -177,10 +190,16 @@ export function createApp(deps: AppDeps): App {
         const voice = /^\/voice\/([a-z]+)\/(events|tool)$/.exec(path);
         if (voice) return await handleVoice(req, voice[1]!, voice[2]!, defer);
         if (path === '/dashboard' || path.startsWith('/dashboard/')) {
-          return await handleDashboard(req, path, deps);
+          return await handleDashboard(req, path, deps, services(defer));
+        }
+        if (/^\/(r|leads|done|l)\//.test(path)) {
+          const { reviews, leads } = services(defer);
+          const res = await handleAddonRoute(req, path, { settings, clients: deps.clients, log, reviews, leads, defer });
+          if (res) return res;
         }
         if (path === '/health') {
-          const problems = liveReadinessProblems(settings);
+          const addonsInUse = deps.clients.all().some((c) => c.reviews.enabled || c.leadFollowUp.enabled);
+          const problems = liveReadinessProblems(settings, { addonsInUse });
           return json({
             ok: problems.length === 0 && deps.clients.problems.length === 0,
             testMode: settings.testMode,
@@ -192,6 +211,9 @@ export function createApp(deps: AppDeps): App {
             // With live texting on, these clients' texts are held until their texting registration is added.
             clientsWaitingForTextingRegistration:
               settings.smsMode === 'live' ? deps.clients.all().filter((c) => !c.phone.messagingServiceSid).map((c) => c.id) : [],
+            clientsWithReviewRequests: deps.clients.all().filter((c) => c.reviews.enabled).length,
+            clientsWithLeadFollowUp: deps.clients.all().filter((c) => c.leadFollowUp.enabled).length,
+            leadEmailForwarding: settings.leadsEmailDomain ? 'on' : 'off',
             setupProblems: problems,
           });
         }
@@ -213,7 +235,16 @@ export function createApp(deps: AppDeps): App {
     },
 
     async scheduled(defer: (p: Promise<unknown>) => void = () => {}): Promise<void> {
-      await services(defer).calls.sweep();
+      await services(defer).calls.everyFiveMinutes();
+    },
+
+    async inboundEmail(msg: { to: string; raw: string }): Promise<boolean> {
+      try {
+        return await services().leads.inboundEmail(msg);
+      } catch (e) {
+        log.error('inbound_email_failed', { error: String(e) });
+        return true; // our fault, not the sender's: don't bounce it
+      }
     },
   };
 }
