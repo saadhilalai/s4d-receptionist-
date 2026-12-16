@@ -13,12 +13,13 @@ import { ALL_CLIENTS } from '../src/clients';
 import { ClientRegistry } from '../src/config/registry';
 import type { ClientConfig } from '../src/config/types';
 import { type Logger, silentLogger } from '../src/lib/log';
+import { jobDoneFormUrl, leadInboxAddress, leadReplyAddress, leadWebhookUrl } from '../src/lib/links';
 import { toE164 } from '../src/lib/phone';
 import type { Clock } from '../src/lib/time';
 import { twilioSignature } from '../src/lib/twilio-signature';
 import { type Env, loadSettings, type Settings } from '../src/settings';
 import { D1Store } from '../src/store/d1';
-import type { CallRecord } from '../src/store/types';
+import type { CallRecord, LeadRecord, ReviewRequest } from '../src/store/types';
 import { ScriptedReceptionist } from './scripted-receptionist';
 import { createSqliteD1 } from './sqlite-d1';
 
@@ -102,7 +103,13 @@ export class Simulator {
     this.email.live = opts.emailLive ?? false;
     this.store = new D1Store(createSqliteD1(opts.dbPath), () => this.clock.now());
     this.settings = loadSettings(
-      { TEST_MODE: 'true', PUBLIC_BASE_URL: 'https://nmaj.example.test', DASHBOARD_PASSWORD: 'demo-password-123', ...opts.env },
+      {
+        TEST_MODE: 'true',
+        PUBLIC_BASE_URL: 'https://nmaj.example.test',
+        DASHBOARD_PASSWORD: 'demo-password-123',
+        LEADS_EMAIL_DOMAIN: 'leads.nmaj.example.test',
+        ...opts.env,
+      },
       clientList.map((c) => c.id),
     );
     this.clients = new ClientRegistry(clientList, log);
@@ -275,6 +282,111 @@ export class Simulator {
     await this.settle();
   }
 
+  // ---- Add-on: Lead Follow-Up ----
+
+  /** A website form sends a new lead to the client's lead address (the webhook). */
+  async lead(fields: Record<string, string>, clientId?: string, opts: { json?: boolean; code?: string } = {}): Promise<Response> {
+    const client = this.client(clientId);
+    let url = await leadWebhookUrl(this.settings.publicBaseUrl, this.settings.addonsSecret, client.id);
+    if (opts.code) url = url.replace(/[^/]+$/, opts.code);
+    return this.request(
+      new Request(url, {
+        method: 'POST',
+        headers: { 'Content-Type': opts.json ? 'application/json' : 'application/x-www-form-urlencoded' },
+        body: opts.json ? JSON.stringify(fields) : new URLSearchParams(fields).toString(),
+      }),
+    );
+  }
+
+  /** The address the owner forwards lead emails to. */
+  async leadInbox(clientId?: string): Promise<string> {
+    const a = await leadInboxAddress(this.settings.leadsEmailDomain, this.settings.addonsSecret, this.client(clientId).id);
+    if (!a) throw new Error('LEADS_EMAIL_DOMAIN is not set');
+    return a;
+  }
+
+  /** An email arrives at one of our lead addresses (as Cloudflare Email Routing would deliver it). */
+  async inboundEmail(to: string, mail: { from: string; subject: string; text: string } | string): Promise<boolean> {
+    const raw =
+      typeof mail === 'string'
+        ? mail
+        : [`From: ${mail.from}`, `To: ${to}`, `Subject: ${mail.subject}`, 'Content-Type: text/plain; charset=utf-8', '', mail.text].join('\r\n');
+    const ok = await this.app.inboundEmail({ to, raw });
+    await this.settle();
+    return ok;
+  }
+
+  /** The lead answers one of our emails. */
+  async leadEmailReply(lead: LeadRecord, text: string): Promise<boolean> {
+    const to = await leadReplyAddress(this.settings.leadsEmailDomain, this.settings.addonsSecret, lead.clientId, lead.ref);
+    if (!to) throw new Error('LEADS_EMAIL_DOMAIN is not set');
+    return this.inboundEmail(to, { from: `${lead.name ?? 'Lead'} <${lead.email ?? 'lead@example.com'}>`, subject: 'Re: Thanks for contacting us', text });
+  }
+
+  leads(clientId?: string): Promise<LeadRecord[]> {
+    return this.store.listLeads({ clientIds: [this.client(clientId).id], limit: 500 });
+  }
+
+  // ---- Add-on: Review Requests ----
+
+  /** The owner fills in the "job done" form on their phone. */
+  async jobDoneForm(customer: { name?: string; phone: string; confirmed?: boolean }, clientId?: string): Promise<Response> {
+    const client = this.client(clientId);
+    const url = await jobDoneFormUrl(this.settings.publicBaseUrl, this.settings.addonsSecret, client.id);
+    const body = new URLSearchParams({ name: customer.name ?? '', phone: customer.phone });
+    if (customer.confirmed !== false) body.set('ok', 'yes');
+    return this.request(new Request(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() }));
+  }
+
+  reviews(clientId?: string): Promise<ReviewRequest[]> {
+    return this.store.listReviewRequests({ clientIds: [this.client(clientId).id], limit: 500 });
+  }
+
+  /** The short link inside a review text. */
+  static reviewLinkIn(text: string): string {
+    const m = /https?:\/\/\S+\/r\/[A-Za-z0-9]+/.exec(text);
+    if (!m) throw new Error(`No review link in: ${text}`);
+    return m[0];
+  }
+
+  /** The customer taps the link in their review text (on a normal phone browser unless told otherwise). */
+  async tapLink(url: string, opts: { userAgent?: string | null; method?: 'GET' | 'HEAD' } = {}): Promise<Response> {
+    const headers: Record<string, string> = {};
+    const ua = opts.userAgent === undefined ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1' : opts.userAgent;
+    if (ua) headers['User-Agent'] = ua;
+    return this.request(new Request(url, { method: opts.method ?? 'GET', headers, redirect: 'manual' }));
+  }
+
+  // ---- Time travel ----
+
+  /**
+   * Moves the clock forward to `target`, running the 5-minute job at every moment something is
+   * due on the way (follow-ups, reminders, texts held overnight), like the real cron would.
+   */
+  async advanceTo(target: Date): Promise<void> {
+    const iso = target.toISOString();
+    let lastSeen = '';
+    for (let i = 0; i < 2000; i++) {
+      const waiting = [
+        ...(await this.store.listDueLeads(iso)).map((l) => `${l.nextActionAt ?? ''} ${l.id} ${l.touches}`),
+        ...(await this.store.listDueReviewRequests(iso)).map((r) => `${r.nextActionAt ?? ''} ${r.id} ${r.status}`),
+      ].sort();
+      const due = waiting[0]?.split(' ')[0];
+      // Stop when nothing is due, or when running the job changed nothing (it would loop forever).
+      const seen = waiting.join('|');
+      if (!due || seen === lastSeen) break;
+      lastSeen = seen;
+      if (new Date(due).getTime() > this.clock.now().getTime()) this.clock.set(new Date(due));
+      await this.runCron();
+    }
+    if (target.getTime() > this.clock.now().getTime()) this.clock.set(target);
+    await this.runCron();
+  }
+
+  async advanceDays(days: number): Promise<void> {
+    await this.advanceTo(new Date(this.clock.now().getTime() + days * 86_400_000));
+  }
+
   // ---- what people received ----
   textsTo(number: string) {
     const n = toE164(number);
@@ -288,5 +400,9 @@ export class Simulator {
   ownerEmails(clientId?: string) {
     const to = this.client(clientId).owner.email;
     return this.email.outbox.filter((e) => e.to === to);
+  }
+
+  emailsTo(address: string) {
+    return this.email.outbox.filter((e) => e.to === address.toLowerCase());
   }
 }
