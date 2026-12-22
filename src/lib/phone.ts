@@ -1,6 +1,7 @@
 /**
  * Phone number helpers. Everything is stored in E.164 format (+17135550100).
- * We only support US/Canada (+1) numbers, which is all a Houston business needs.
+ * We only ever TEXT US/Canada (+1) numbers: use toE164 for that. Callers from other countries are
+ * kept as they are (+528112345678) so the owner can call them back: use toCallerNumber for that.
  */
 
 /** Caller IDs that Twilio/carriers send when the number is hidden. */
@@ -32,21 +33,32 @@ export function toE164(input: string | null | undefined): string | null {
   return `+1${national}`;
 }
 
+/** Any real phone number, from any country, or null when it is hidden or not a number we can call. */
+export function toCallerNumber(input: string | null | undefined): string | null {
+  const us = toE164(input);
+  if (us || !input) return us;
+  const trimmed = input.trim();
+  if (HIDDEN_CALLER_IDS.has(trimmed.toLowerCase()) || !trimmed.startsWith('+')) return null;
+  const digits = trimmed.replace(/\D/g, '');
+  // "+1..." that toE164 refused is a broken US number, not a foreign one.
+  return /^[2-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+}
+
 export function isHiddenCallerId(input: string | null | undefined): boolean {
   return toE164(input) === null;
 }
 
-/** (713) 555-0100 */
+/** (713) 555-0100, or +528112345678 for a number outside the US and Canada. */
 export function formatPhone(e164: string | null | undefined): string {
   const n = toE164(e164);
-  if (!n) return 'Unknown number';
+  if (!n) return toCallerNumber(e164) ?? 'Unknown number';
   const d = n.slice(2);
   return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
 }
 
 /** For logs: +1713***0100. Never log full caller numbers. */
 export function maskPhone(input: string | null | undefined): string {
-  const n = toE164(input);
+  const n = toCallerNumber(input);
   if (!n) return '[hidden]';
   return `${n.slice(0, 5)}***${n.slice(-4)}`;
 }

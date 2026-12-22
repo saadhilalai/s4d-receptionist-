@@ -5,6 +5,7 @@
  *   POST /twilio/status         Twilio: call status changed       (set as the number's Status callback)
  *   POST /twilio/sms            Twilio: a text came in            (set as the number's Messaging webhook)
  *   POST /twilio/dial-result    Twilio: owner's phone finished ringing (ring-owner-first only)
+ *   POST /twilio/ai-result      Twilio: the line to the AI ended, or never connected
  *   POST /twilio/screen         Twilio: what the owner hears (press 1)
  *   POST /twilio/screen-result  Twilio: what the owner pressed
  *   POST /twilio/sms-status     Twilio: delivery receipts for our texts
@@ -119,6 +120,10 @@ export function createApp(deps: AppDeps): App {
         return xml(
           await calls.dialResult({ callSid: p.CallSid ?? '', dialStatus: p.DialCallStatus ?? '', callStatus: p.CallStatus ?? '' }),
         );
+      case '/twilio/ai-result':
+        return xml(
+          await calls.aiResult({ callSid: p.CallSid ?? '', dialStatus: p.DialCallStatus ?? '', callStatus: p.CallStatus ?? '' }),
+        );
       case '/twilio/screen':
         return xml(await calls.screenTwiml(q.get('call') ?? ''));
       case '/twilio/screen-result':
@@ -137,11 +142,20 @@ export function createApp(deps: AppDeps): App {
     }
   }
 
+  function providersInUse(): Set<VoiceProviderName> {
+    return new Set([settings.voiceProvider, ...deps.clients.all().map((c) => c.ai.provider ?? settings.voiceProvider)]);
+  }
+
   async function handleVoice(req: Request, provider: string, route: string, defer: (p: Promise<unknown>) => void): Promise<Response> {
     if (req.method !== 'POST') return text('Method not allowed', 405);
     if (!PROVIDERS.includes(provider as VoiceProviderName) || (route !== 'events' && route !== 'tool')) return text('Not found', 404);
     const name = provider as VoiceProviderName;
     if (name === 'fake' && !settings.testMode) return text('Not found', 404);
+    // Only the voice companies that really answer our calls may send reports. Some don't sign theirs.
+    if (!settings.testMode && !providersInUse().has(name)) {
+      log.warn('voice_webhook_provider_not_in_use', { provider: name });
+      return text('Forbidden', 403);
+    }
 
     const token = new URL(req.url).searchParams.get('token') ?? '';
     if (!settings.voiceWebhookToken || !timingSafeEqual(token, settings.voiceWebhookToken)) {
@@ -209,8 +223,9 @@ export function createApp(deps: AppDeps): App {
             clients: deps.clients.all().length,
             clientsWithConfigProblems: deps.clients.problems.length,
             // With live texting on, these clients' texts are held until their texting registration is added.
+            // A count, not names: anyone can open this page. `npm run client:check` says which ones.
             clientsWaitingForTextingRegistration:
-              settings.smsMode === 'live' ? deps.clients.all().filter((c) => !c.phone.messagingServiceSid).map((c) => c.id) : [],
+              settings.smsMode === 'live' ? deps.clients.all().filter((c) => !c.phone.messagingServiceSid).length : 0,
             clientsWithReviewRequests: deps.clients.all().filter((c) => c.reviews.enabled).length,
             clientsWithLeadFollowUp: deps.clients.all().filter((c) => c.leadFollowUp.enabled).length,
             leadEmailForwarding: settings.leadsEmailDomain ? 'on' : 'off',
@@ -222,7 +237,7 @@ export function createApp(deps: AppDeps): App {
       } catch (e) {
         log.error('request_failed', { path, error: String(e) });
         // If a call webhook fails, the caller should still hear something polite, and get texted back.
-        if (path === '/twilio/voice' || path === '/twilio/dial-result') {
+        if (path === '/twilio/voice' || path === '/twilio/dial-result' || path === '/twilio/ai-result') {
           return xml(
             twiml.response(
               twiml.say("Sorry, we can't take your call right now. Please try again in a few minutes."),

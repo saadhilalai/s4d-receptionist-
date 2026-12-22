@@ -37,3 +37,11 @@ EMAIL_MODE = "log"
 EMAIL_FROM = "Never Miss a Job <alerts@example.com>"
 # Delete call records (transcripts, names, addresses) after this many days.
 DATA_RETENTION_DAYS = "90"
+# Spending limits, per client. Extra callers hear a short message instead of the AI. See SETUP.md, "Spending limits".
+MAX_CALL_MINUTES = "10"
+MAX_CALLS_PER_CALLER_HOUR = "6"
+MAX_CALLS_PER_HOUR = "40"
+MAX_CALLS_PER_DAY = "100"
+MAX_TEXTBACKS_PER_HOUR = "20"
+MAX_TEXTBACKS_PER_DAY = "50"
+MAX_MISSED_ALERTS_PER_HOUR = "20"

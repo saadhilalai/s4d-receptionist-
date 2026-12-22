@@ -5,7 +5,7 @@
  * The session is a signed cookie; nothing is stored server-side.
  */
 import { hmacSha256Hex, timingSafeEqual } from '../../lib/crypto';
-import type { Settings } from '../../settings';
+import { MIN_PASSWORD_LENGTH, type Settings } from '../../settings';
 
 export const COOKIE = 'nmaj_session';
 const SESSION_DAYS = 7;
@@ -22,21 +22,29 @@ function fromB64url(s: string): string {
   return atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
 }
 
-export function sessionSecret(s: Settings): string | null {
-  if (s.dashboard.sessionSecret.length >= 32) return s.dashboard.sessionSecret;
-  return s.testMode ? 'test-mode-session-secret-not-for-production' : null;
+/** Only on this computer (npm run local). The word below is public, so a deployed app must never accept it. */
+function isLocalAddress(publicBaseUrl: string): boolean {
+  return /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(publicBaseUrl);
 }
 
-/** Which scope (if any) a password unlocks. */
+export function sessionSecret(s: Settings): string | null {
+  if (s.dashboard.sessionSecret.length >= 32) return s.dashboard.sessionSecret;
+  return s.testMode && isLocalAddress(s.publicBaseUrl) ? 'test-mode-session-secret-not-for-production' : null;
+}
+
+/**
+ * Which scope (if any) a password unlocks. A password that fits more than one login unlocks
+ * nothing: guessing which client it belongs to could show one business another one's calls.
+ */
 export function scopeForPassword(s: Settings, password: string): Scope | null {
-  if (!password) return null;
-  let found: Scope | null = null;
+  if (!password || (!s.testMode && password.length < MIN_PASSWORD_LENGTH)) return null;
+  const found: Scope[] = [];
   // Check every password (no early exit) so timing doesn't reveal which one matched.
-  if (s.dashboard.password && timingSafeEqual(password, s.dashboard.password)) found = { kind: 'admin' };
+  if (s.dashboard.password && timingSafeEqual(password, s.dashboard.password)) found.push({ kind: 'admin' });
   for (const [clientId, pw] of Object.entries(s.dashboard.clientPasswords)) {
-    if (timingSafeEqual(password, pw) && !found) found = { kind: 'client', clientId };
+    if (timingSafeEqual(password, pw)) found.push({ kind: 'client', clientId });
   }
-  return found;
+  return found.length === 1 ? found[0]! : null;
 }
 
 export async function createSessionCookie(s: Settings, scope: Scope, now: Date): Promise<string> {

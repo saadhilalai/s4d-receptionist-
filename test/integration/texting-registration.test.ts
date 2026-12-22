@@ -107,12 +107,13 @@ describe('texting registration gate (live texting)', () => {
     expect(sim.textsTo(CALLER)).toHaveLength(0);
   });
 
-  it('the health check lists clients still waiting for registration', async () => {
+  it('the health check counts clients still waiting for registration, without naming them (the page is public)', async () => {
     const other: ClientConfig = { ...registered, id: 'other-hvac', phone: { ...registered.phone, twilioNumber: '+17135550170' } };
     // TEST_MODE off + SMS_MODE live (the simulator still only logs texts).
     const sim = new Simulator({ clients: [demo, other], env: { TEST_MODE: 'false', SMS_MODE: 'live' } });
     const health = (await (await sim.request(new Request('https://nmaj.example.test/health'))).json()) as Record<string, unknown>;
     expect(health.smsMode).toBe('live');
-    expect(health.clientsWaitingForTextingRegistration).toEqual(['demo-heating-air']);
+    expect(health.clientsWaitingForTextingRegistration).toBe(1);
+    expect(JSON.stringify(health)).not.toContain('demo-heating-air');
   });
 });

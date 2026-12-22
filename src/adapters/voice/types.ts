@@ -12,7 +12,16 @@ export interface ConnectContext {
   from: string | null;
   to: string;
   variables: PromptVariables & { s4d_call_id: string; s4d_client_id: string };
+  /** Twilio asks this address what to do when the line to the AI ends or fails, so a failed handover isn't dead air. */
+  resultUrl: string;
+  /** Hard stop for one call, so a stuck or prank call can't run up the bill. */
+  maxCallSeconds: number;
 }
+
+/** Twilio gives up on us after 15 seconds of silence, so we give up on the AI company well before that. */
+export const CONNECT_TIMEOUT_MS = 5000;
+/** How long to ring the AI over SIP. It answers at once when it is up. */
+export const AI_RING_SECONDS = 15;
 
 export interface ConnectResult {
   /** TwiML that hands the live Twilio call to the AI. */

@@ -87,7 +87,7 @@ npm run check
 
 ## 5. Go live
 
-Optional: give the owner their own dashboard login, which only shows their calls. The name is `DASHBOARD_PASSWORD_` plus their id in capitals, with dashes turned into underscores. `client:check` prints the exact name.
+Optional: give the owner their own dashboard login, which only shows their calls. The name is `DASHBOARD_PASSWORD_` plus their id in capitals, with dashes turned into underscores. `client:check` prints the exact name. Use at least 12 characters and a different password for every client: a short or shared one does not work.
 
 ```bash
 npx wrangler secret put DASHBOARD_PASSWORD_ACME_PLUMBING

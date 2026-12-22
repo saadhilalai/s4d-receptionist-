@@ -40,6 +40,10 @@ import type { Messenger, SendFailure } from './messenger';
 export const SAME_LEAD_WINDOW_DAYS = 7;
 /** More new leads than this in one hour looks like a spam attack on the form: nothing is auto-sent. */
 export const MAX_LEADS_PER_HOUR = 20;
+/** The same guard for a slow, all-day attack: a robot can type strangers' numbers into a form for hours. */
+export const MAX_LEADS_PER_DAY = 40;
+/** The same person sending the form over and over: the owner is emailed about this many of them a day. */
+export const MAX_REPEAT_EMAILS_PER_DAY = 5;
 /** A text from this phone counts as a reply to a lead for this long after the lead came in. */
 export const LEAD_REPLY_WINDOW_DAYS = 60;
 
@@ -124,12 +128,16 @@ export class LeadService {
     const existing = await store.findRecentLead(client.id, { phone, email }, addDays(now, -SAME_LEAD_WINDOW_DAYS).toISOString());
     if (existing) {
       await inquiry(existing);
-      await messenger.emailOwner(client, ownerLeadAgainEmail(client, existing, settings.publicBaseUrl, message));
+      if (await this.claimOneOf(`lead-again:${existing.id}:${this.nowIso().slice(0, 10)}`, MAX_REPEAT_EMAILS_PER_DAY)) {
+        await messenger.emailOwner(client, ownerLeadAgainEmail(client, existing, settings.publicBaseUrl, message));
+      }
       log.info('lead_wrote_again', { client_id: client.id, lead_id: existing.id });
       return { ok: true, lead: existing, duplicate: true };
     }
 
-    const flood = (await store.countLeadsSince(client.id, new Date(now.getTime() - 3_600_000).toISOString())) >= MAX_LEADS_PER_HOUR;
+    const flood =
+      (await store.countLeadsSince(client.id, new Date(now.getTime() - 3_600_000).toISOString())) >= MAX_LEADS_PER_HOUR ||
+      (await store.countLeadsSince(client.id, addDays(now, -1).toISOString())) >= MAX_LEADS_PER_DAY;
     const hasFollowUps = client.leadFollowUp.followUpDays.length > 0;
     let lead = await store.createLead({
       id: newId(),
@@ -153,7 +161,9 @@ export class LeadService {
     log.info('lead_received', { client_id: client.id, lead_id: lead.id, source: input.source, has_phone: !!phone, has_email: !!email });
 
     if (flood) {
-      await messenger.emailOwner(client, ownerLeadEmail(client, lead, settings.publicBaseUrl, leadContactNote('held', false)));
+      // One email an hour is enough to raise the alarm. All held leads are on the dashboard.
+      if (await store.claimOnce(`lead-flood:${client.id}:${this.nowIso().slice(0, 13)}`, this.nowIso()))
+        await messenger.emailOwner(client, ownerLeadEmail(client, lead, settings.publicBaseUrl, leadContactNote('held', false)));
       return { ok: true, lead, duplicate: false };
     }
 
@@ -187,6 +197,12 @@ export class LeadService {
     await messenger.textOwner(client, ownerLeadSms(client, lead, settings.publicBaseUrl, noteText));
     await messenger.emailOwner(client, ownerLeadEmail(client, lead, settings.publicBaseUrl, noteText));
     return { ok: true, lead, duplicate: false };
+  }
+
+  /** True for the first `max` calls with this key. */
+  private async claimOneOf(key: string, max: number): Promise<boolean> {
+    for (let i = 1; i <= max; i++) if (await this.d.store.claimOnce(`${key}:${i}`, this.nowIso())) return true;
+    return false;
   }
 
   private stopUrl(lead: LeadRecord): Promise<string> {

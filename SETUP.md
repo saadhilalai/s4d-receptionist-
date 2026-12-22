@@ -231,7 +231,7 @@ You create **one** shared assistant at Retell. It serves every client: our app g
    npx wrangler secret put RETELL_AGENT_ID
    ```
 
-5. Optional privacy setting: Retell keeps its own copy of calls. You can lower this in the agent's security or data storage settings, and turn recordings off if no client wants them. After changing it, make one test call and check that the dashboard still shows the transcript and details. If it doesn't, change the setting back.
+5. **Set how long Retell keeps calls.** Unless you change it, Retell keeps its own copy of every call forever, even after our app deletes it. In the agent's security or data storage settings, set it to 90 days or less, and turn recordings off if no client wants them. After changing it, make one test call and check that the dashboard still shows the transcript and details. If it doesn't, change the setting back.
 
 (A developer can create the same assistant through Retell's API instead: the printed settings include everything needed.)
 
@@ -352,7 +352,7 @@ npm run check
 npm run cf:deploy
 ```
 
-Open `/health`. It should show `"smsMode": "live"`, and `clientsWaitingForTextingRegistration` should not list this client. Then test from your cell:
+Open `/health`. It should show `"smsMode": "live"`, and `clientsWaitingForTextingRegistration` should be 0, or one lower than before. (It is a count, not names, because anyone can open this page. `npm run client:check` says which clients are waiting.) Then test from your cell:
 
 1. Call and hang up during the greeting: you get the text-back.
 2. Reply "Is anyone available tomorrow?": the owner gets your message.
@@ -370,6 +370,7 @@ Open `/health`. It should show `"smsMode": "live"`, and `clientsWaitingForTextin
 
 - **Change something** (a client file, a setting): edit it, then run `npm run check` and `npm run cf:deploy`. It's live within a minute.
 - **When a new file appears in `migrations/`** (after an update), run `npm run cf:migrate` once.
+- **Spending limits.** Twilio and Retell have no "stop at this amount" setting, so the app has its own, for each client: 10 minutes a call, 6 AI calls an hour from one phone number, 40 AI calls an hour and 100 a day, 20 missed-call texts an hour and 50 a day. Past a limit, callers hear a short message, the call is listed on the dashboard, and the owner is told once a day. Change the numbers in `wrangler.toml`. To hear about it too, run `npx wrangler secret put STAFF_ALERT_EMAIL` and paste your email. Also turn off auto-recharge in Twilio, or set a usage trigger there, as a second safety net.
 - **Old call records** (names, numbers, addresses, transcripts) are deleted automatically after `DATA_RETENTION_DAYS` (90 days). Set it in `wrangler.toml`.
 - **Each month:** compare your Twilio, Retell and Resend bills with [COSTS.md](COSTS.md).
 

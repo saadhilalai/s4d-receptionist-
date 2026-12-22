@@ -56,7 +56,9 @@ describe('Retell (default provider)', () => {
     const sim = new Simulator({ now: NOW, env: liveEnv('retell'), fetch: net.fn });
     const res = await sim.twilio('/twilio/voice', { CallSid: 'CA1', From: CALLER, To: demo.phone.twilioNumber });
     const xml = await res.text();
-    expect(xml).toContain('<Dial><Sip>sip:call_abc123@sip.retellai.com</Sip></Dial>');
+    expect(xml).toContain('<Sip>sip:call_abc123@sip.retellai.com</Sip></Dial>');
+    // What Twilio does when the line to the AI fails, and the longest a call may cost us money.
+    expect(xml).toContain('<Dial action="https://nmaj.example.test/twilio/ai-result" timeout="15" timeLimit="600">');
 
     expect(net.calls[0]!.url).toBe('https://api.retellai.com/v2/register-phone-call');
     expect(net.calls[0]!.headers.get('authorization')).toBe(`Bearer ${RETELL_KEY}`);

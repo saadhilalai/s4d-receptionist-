@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import demo from '../../src/clients/demo-heating-air';
 import {
+  asksForACall,
   classifyKeyword,
   compliantSms,
   helpText,
@@ -59,6 +60,29 @@ describe('classifyKeyword', () => {
   it.each(['please stop texting me', "Don't text me again", 'remove me from your list'])('"%s" means stop', (w) =>
     expect(classifyKeyword(w)).toBe('stop'),
   );
+
+  it.each([
+    'please stop', 'Stop please', 'stop it', 'STOP STOP', 'STOP!!! wrong number', 'F off stop', 'no more', 'unsubscribe please',
+    'Don’t text me', "don't text me", 'Dont contact me', 'do not contact me again', 'please dont send me any more messages',
+    'stop calling and texting me', 'Quit texting me', 'stop with the messages',
+    'Remove my number', 'Take my number off your list', 'Lose my number',
+    'no me manden mensajes', 'ya no me manden mensajes', 'dejen de escribirme', 'Borren mi número',
+  ])('"%s" is a plain request to stop', (w) => expect(classifyKeyword(w)).toBe('stop'));
+
+  it.each([
+    'Can you stop by tomorrow?', 'Please have him stop by the house', 'Stop by any time after 3', 'The leak wont stop', 'It will not stop leaking',
+    'the toilet won’t stop running', 'how do I get it to stop', 'Remove my old water heater', 'take the old unit away', 'no more hot water',
+    'no more cold air since last night', 'dont call the office call my cell', 'don’t send the same guy as last time', 'I quit using the old system',
+    'no me funciona el aire', 'My address is 12 Stop Court',
+  ])('"%s" is a customer, not a request to stop', (w) => expect(classifyKeyword(w)).toBeNull());
+
+  it('notices when they want a call instead of texts', () => {
+    expect(asksForACall("Don't text me, call me")).toBe(true);
+    expect(asksForACall('no me manden mensajes, llámame')).toBe(true);
+    expect(asksForACall("don't text or call me")).toBe(false);
+    expect(asksForACall("don't call me again")).toBe(false);
+    expect(asksForACall('please stop')).toBe(false);
+  });
 
   it('normal replies are not keywords', () => {
     expect(classifyKeyword('Can you stop by tomorrow at 3?')).toBeNull();

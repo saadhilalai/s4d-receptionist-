@@ -36,6 +36,7 @@ export const MISSED_REASON_TEXT: Record<MissedReason, string> = {
   hung_up_early: 'They hung up before leaving details.',
   ai_unavailable: 'The assistant was unavailable, so the call was not answered.',
   no_ai_result: 'The call ended but no transcript came back.',
+  call_limit: 'Too many calls came in at once, so the assistant did not answer this one.',
   client_paused: 'Service is paused for this business.',
 };
 
@@ -43,6 +44,8 @@ export type TextBackResult =
   | 'sent'
   | 'opted_out'
   | 'hidden_number'
+  | 'foreign_number'
+  | 'limit_reached'
   | 'recently_texted'
   | 'disabled'
   | 'not_registered'
@@ -52,6 +55,8 @@ const TEXTBACK_NOTE: Record<TextBackResult, string> = {
   sent: 'We texted them back.',
   opted_out: 'Not texted: they opted out of texts.',
   hidden_number: 'Not texted: caller ID was blocked.',
+  foreign_number: 'Not texted: the number is outside the US and Canada.',
+  limit_reached: 'Not texted: too many missed calls came in at once. If you know this caller, please call them.',
   recently_texted: 'Not texted again: we already texted them recently.',
   disabled: 'Text-back is off for this business.',
   not_registered: 'Not texted: texting is not switched on for this business yet. Please call them.',
@@ -119,13 +124,16 @@ export function ownerForwardSms(
   from: string,
   body: string,
   lead?: { ref: string; name: string | null } | null,
+  noTexts = false,
 ): string {
   const ref = lead ? ` [${lead.ref}]` : call ? ` [${call.ref}]` : '';
   const who = lead?.name ?? call?.callerName;
   const name = who ? ` (${who})` : '';
-  const tail = lead
+  const tail = lead && !noTexts
     ? `Follow-ups stopped. Please call or text them back. Text BOOKED ${lead.ref} when booked.`
-    : 'Please call or text them back.';
+    : noTexts
+      ? 'They asked for no more texts, so please CALL them.'
+      : 'Please call or text them back.';
   return compliantSms(`${client.businessName}: Text from ${formatPhone(from)}${name}${ref}:\n"${clip(body, 300)}"\n${tail}`, client.businessName);
 }
 
@@ -173,6 +181,53 @@ export function ownerUrgentEmail(
     ownerUrgentSms(client, call, baseUrl, reason, safety),
     notSentReason,
   );
+}
+
+/** Sent straight away when our own database is down: the call could not be saved, so this is the only record of it. */
+export function ownerSystemDownEmail(client: ClientConfig, from: string, when: Date): Email {
+  const text = [
+    `${client.businessName} - missed call`,
+    '',
+    `When: ${formatLocal(when.toISOString(), client.timeZone)}`,
+    `Caller: ${formatPhone(from)}`,
+    '',
+    'Your assistant had a technical problem and could not answer this call. The caller was asked to try again in a few minutes.',
+    'They were NOT texted back, and this call is not in your dashboard. Please call them.',
+  ].join('\n');
+  return { subject: `Missed call from ${formatPhone(from)} - ${client.businessName}`, text, html: plainHtml(text) };
+}
+
+export type LimitKind = 'calls' | 'texts' | 'alerts';
+
+const LIMIT_TEXT: Record<LimitKind, string> = {
+  calls: 'So many calls came in that the assistant stopped answering some of them. Those callers hear a short message instead.',
+  texts: 'So many calls were missed that we stopped texting callers back for now.',
+  alerts: 'So many calls were missed that we stopped sending you a separate alert for each one.',
+};
+
+/** Sent once a day at most when a spending limit is reached. */
+export function limitEmail(client: ClientConfig, kind: LimitKind, baseUrl: string): Email {
+  const text = [
+    `${client.businessName}: unusually many calls today.`,
+    '',
+    LIMIT_TEXT[kind],
+    'This limit protects against spam callers running up the bill. It clears by itself.',
+    `Every call is still listed here: ${baseUrl.replace(/\/$/, '')}/dashboard`,
+    'If these are real customers, ask S4D to raise the limit.',
+  ].join('\n');
+  return { subject: `Unusually many calls today - ${client.businessName}`, text, html: plainHtml(text) };
+}
+
+export function limitSms(client: ClientConfig, kind: LimitKind, baseUrl: string): string {
+  return compliantSms(
+    `${client.businessName}: Unusually many calls today. ${LIMIT_TEXT[kind]} See them all: ${baseUrl.replace(/\/$/, '')}/dashboard`,
+    client.businessName,
+  );
+}
+
+function plainHtml(text: string): string {
+  const lines = text.split('\n').map((l) => (l ? `<p style="margin:0 0 6px">${escapeHtml(l)}</p>` : '<br>'));
+  return `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#1f2933;max-width:560px">${lines.join('\n')}</body></html>`;
 }
 
 /** A caller's text message as an email, for when it can't be forwarded to the owner's cell. */

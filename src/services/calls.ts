@@ -18,6 +18,7 @@ import type { ClientRegistry } from '../config/registry';
 import type { ClientConfig, VoiceProviderName } from '../config/types';
 import { auditTranscript, callerWordCount } from '../core/audit';
 import {
+  asksForACall,
   classifyKeyword,
   helpText,
   optInConfirmText,
@@ -27,12 +28,16 @@ import {
 } from '../core/messages';
 import { promptVariables } from '../core/prompt';
 import {
+  type LimitKind,
+  limitEmail,
+  limitSms,
   ownerAnsweredSms,
   ownerCommandReply,
   ownerEmail,
   ownerForwardEmail,
   ownerForwardSms,
   ownerMissedSms,
+  ownerSystemDownEmail,
   ownerUrgentEmail,
   ownerUrgentSms,
   type TextBackResult,
@@ -40,11 +45,11 @@ import {
 import { detectUrgency, mergeUrgency, type UrgencyResult } from '../core/urgency';
 import { newId } from '../lib/crypto';
 import type { Logger } from '../lib/log';
-import { formatPhone, toE164 } from '../lib/phone';
+import { formatPhone, toCallerNumber, toE164 } from '../lib/phone';
 import { type Clock, localParts } from '../lib/time';
 import { twiml } from '../lib/xml';
 import type { Settings } from '../settings';
-import type { CallRecord, CallStatus, MissedReason, Store } from '../store/types';
+import type { CallRecord, CallStatus, LeadRecord, MissedReason, Store } from '../store/types';
 import type { LeadService } from './leads';
 import { jobDoneMessage, type ReviewService } from './reviews';
 import type { Messenger, SendOutcome } from './messenger';
@@ -55,6 +60,9 @@ export const MIN_CALLER_WORDS = 4;
 export const TEXTBACK_COOLDOWN_HOURS = 12;
 /** A call with no outcome after this long is resolved by the sweep (lost webhook, AI never reported). */
 export const UNRESOLVED_AFTER_MINUTES = 20;
+/** Keep trying to tell the owner about a call for this long when something failed halfway. */
+export const ALERT_RETRY_HOURS = 24;
+const HOUR_MS = 3_600_000;
 
 const FINAL_TWILIO_STATUSES = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
 const NO_URGENCY: UrgencyResult = { level: 'none', reasons: [] };
@@ -111,6 +119,22 @@ export class CallService {
       log.warn('call_to_unknown_number', { to: p.to });
       return twiml.response(twiml.say('Sorry, this number is not set up yet. Goodbye.'), twiml.hangup());
     }
+    try {
+      return await this.answerCall(client, p);
+    } catch (e) {
+      // Our database is down, so there is no record to alert from later: email the owner right now.
+      log.error('incoming_call_failed', { client_id: client.id, error: String(e) });
+      const email = ownerSystemDownEmail(client, p.from, this.d.clock.now());
+      this.background('system_down_alert', () => this.d.messenger.emailOwner(client, email));
+      return twiml.response(
+        twiml.say(`Thanks for calling ${client.spokenName}. Sorry, we can't take your call right now. Please try again in a few minutes.`),
+        twiml.hangup(),
+      );
+    }
+  }
+
+  private async answerCall(client: ClientConfig, p: { callSid: string; from: string; to: string }): Promise<string> {
+    const { store, log } = this.d;
 
     // Twilio can retry a webhook; reuse the call if we've seen it.
     let call = await store.getCallByTwilioSid(p.callSid);
@@ -120,7 +144,7 @@ export class CallService {
         id: newId(),
         clientId: client.id,
         twilioCallSid: p.callSid,
-        callerNumber: toE164(p.from),
+        callerNumber: toCallerNumber(p.from),
         stage: 'received',
         startedAt: this.now(),
       });
@@ -159,10 +183,58 @@ export class CallService {
   /** Whether a missed-call text will really reach this caller, so we only promise one when it will. */
   private async willTextBack(client: ClientConfig, call: CallRecord): Promise<boolean> {
     const { messenger, store, clock } = this.d;
-    if (!client.textBack.enabled || !call.callerNumber || !messenger.canText(client)) return false;
+    if (!client.textBack.enabled || !toE164(call.callerNumber) || !call.callerNumber || !messenger.canText(client)) return false;
+    if (await this.textBackLimitReached(client)) return false;
     if (await messenger.isOptedOut(client.id, call.callerNumber)) return false;
     const last = await store.lastTextbackTo(client.id, call.callerNumber);
     return !(last && clock.now().getTime() - new Date(last.createdAt).getTime() < TEXTBACK_COOLDOWN_HOURS * 3_600_000);
+  }
+
+  // ---- Spending limits (settings.limits) ----
+
+  private since(ms: number): string {
+    return new Date(this.d.clock.now().getTime() - ms).toISOString();
+  }
+
+  /** Too many AI calls lately, from this caller or for this client? Each one costs money by the minute. */
+  private async callLimitReached(client: ClientConfig, call: CallRecord): Promise<'caller' | 'client' | null> {
+    const { store, settings } = this.d;
+    const { limits } = settings;
+    const count = (ms: number, more: { callerNumber?: string | null } = {}) =>
+      store.countCalls({ clientId: client.id, sinceIso: this.since(ms), kind: 'answered_by_ai', ...more });
+    if ((await count(HOUR_MS)) >= limits.callsPerHour || (await count(24 * HOUR_MS)) >= limits.callsPerDay) return 'client';
+    return (await count(HOUR_MS, { callerNumber: call.callerNumber })) >= limits.callsPerCallerPerHour ? 'caller' : null;
+  }
+
+  private async textBackLimitReached(client: ClientConfig): Promise<boolean> {
+    const { store, settings } = this.d;
+    return (
+      (await store.countTextbacks(client.id, this.since(HOUR_MS))) >= settings.limits.textBacksPerHour ||
+      (await store.countTextbacks(client.id, this.since(24 * HOUR_MS))) >= settings.limits.textBacksPerDay
+    );
+  }
+
+  /** Tells the owner (and S4D) that a limit was reached: once per client, per kind, per day. */
+  private async alertLimit(client: ClientConfig, kind: LimitKind): Promise<void> {
+    const { store, messenger, settings, log } = this.d;
+    if (!(await store.claimOnce(`limit:${kind}:${client.id}:${this.now().slice(0, 10)}`, this.now()))) return;
+    log.error('spending_limit_reached', { client_id: client.id, kind });
+    const email = limitEmail(client, kind, settings.publicBaseUrl);
+    await messenger.textOwner(client, limitSms(client, kind, settings.publicBaseUrl));
+    await messenger.emailOwner(client, email);
+    await messenger.emailStaff(settings.staffAlertEmail, email);
+  }
+
+  /** Nobody can take the call: say so kindly, and promise a text only when one is really coming. */
+  private sorry(client: ClientConfig, willText: boolean, more = ''): string {
+    return twiml.response(
+      twiml.say(
+        `Thanks for calling ${client.spokenName}. Sorry, we can't take your call right now. ${
+          willText ? "We'll text you in just a moment so we can help." : 'Please call back shortly.'
+        }${more}`,
+      ),
+      twiml.hangup(),
+    );
   }
 
   private async connectAi(call: CallRecord, client: ClientConfig): Promise<string> {
@@ -181,6 +253,18 @@ export class CallService {
       );
     }
 
+    // Twilio may ask twice about the same call; a call the AI already has is never cut off by a limit.
+    const limit = call.aiConnectedAt ? null : await this.callLimitReached(client, call);
+    if (limit) {
+      log.warn('call_limit_reached', { client_id: client.id, call_id: call.id, limit });
+      const willText = await this.willTextBack(client, call).catch(() => false);
+      this.background('missed_call_limit', async () => {
+        await this.handleMissed(call.id, 'call_limit');
+        if (limit === 'client') await this.alertLimit(client, 'calls');
+      });
+      return this.sorry(client, willText, ' If this is an emergency, please hang up and call 911.');
+    }
+
     const adapter = this.providerFor(client);
     try {
       const now = this.d.clock.now();
@@ -190,6 +274,8 @@ export class CallService {
         from: call.callerNumber,
         to: client.phone.twilioNumber,
         variables: { ...promptVariables(client, now, call.callerNumber), s4d_call_id: call.id, s4d_client_id: client.id },
+        resultUrl: this.url('/twilio/ai-result'),
+        maxCallSeconds: this.d.settings.limits.maxCallMinutes * 60,
       });
       await store.updateCall(call.id, {
         stage: 'ai_connected',
@@ -205,15 +291,26 @@ export class CallService {
       // Decide what to say BEFORE the text-back goes out, or it would count as "recently texted".
       const willText = await this.willTextBack(client, call).catch(() => false);
       this.background('missed_ai_down', () => this.handleMissed(call.id, 'ai_unavailable'));
-      return twiml.response(
-        twiml.say(
-          `Thanks for calling ${client.spokenName}. Sorry, we can't take your call right now. ${
-            willText ? "We'll text you in just a moment so we can help." : 'Please call back shortly.'
-          }`,
-        ),
-        twiml.hangup(),
-      );
+      return this.sorry(client, willText);
     }
+  }
+
+  /** The phone line to the AI ended. If it never really connected, the caller is still on the line in silence. */
+  async aiResult(p: { callSid: string; dialStatus: string; callStatus: string }): Promise<string> {
+    const { store, clients, log } = this.d;
+    const call = await store.getCallByTwilioSid(p.callSid);
+    const client = call ? clients.get(call.clientId) : undefined;
+    // "completed" = they talked, and the AI company sends its report separately.
+    if (!call || !client || p.dialStatus === 'completed' || p.dialStatus === 'answered') return twiml.response(twiml.hangup());
+    // The caller hung up while it was still connecting.
+    if (p.callStatus === 'completed' || p.dialStatus === 'canceled') {
+      this.background('missed_before_ai', () => this.handleMissed(call.id, 'hung_up_early'));
+      return twiml.response(twiml.hangup());
+    }
+    log.error('ai_line_failed', { client_id: client.id, call_id: call.id, provider: call.provider, dial_status: p.dialStatus });
+    const willText = await this.willTextBack(client, call).catch(() => false);
+    this.background('missed_ai_line', () => this.handleMissed(call.id, 'ai_unavailable'));
+    return this.sorry(client, willText);
   }
 
   /** Twilio finished ringing the owner. */
@@ -289,18 +386,18 @@ export class CallService {
       const c = await store.getCallByProviderId(ref.providerCallId);
       if (c) return c;
     }
-    // Last resort: the most recent AI call from this caller in the last 2 hours.
-    const number = toE164(ref.callerNumber);
-    if (number) {
-      const since = new Date(this.d.clock.now().getTime() - 2 * 3_600_000).toISOString();
-      let best: CallRecord | null = null;
-      for (const client of clients.all()) {
-        const c = await store.findRecentCallFrom(client.id, number, since);
-        if (c && c.provider === provider && (!best || c.startedAt > best.startedAt)) best = c;
-      }
-      if (best) return best;
+    // Last resort: the most recent AI call from this caller in the last 2 hours. If they called more than
+    // one of our clients we can't know whose call this is, and guessing would show one business another
+    // one's customer. Match nothing: the 5-minute job still reports the call, without the details.
+    const number = toCallerNumber(ref.callerNumber);
+    if (!number) return null;
+    const recent: CallRecord[] = [];
+    for (const client of clients.all()) {
+      const c = await store.findRecentCallFrom(client.id, number, this.since(2 * HOUR_MS));
+      if (c) recent.push(c);
     }
-    return null;
+    if (recent.length > 1) this.d.log.error('voice_event_ambiguous', { provider, clients: recent.length });
+    return recent.length === 1 && recent[0]!.provider === provider ? recent[0]! : null;
   }
 
   /** Lets the webhook answer the AI company immediately while we text/email in the background. */
@@ -360,7 +457,7 @@ export class CallService {
       urgency: call.urgency === 'safety' ? 'safety' : level,
       urgentReason: reason,
       callerName: call.callerName ?? str(tc.args.caller_name),
-      callbackNumber: call.callbackNumber ?? toE164(str(tc.args.callback_number)),
+      callbackNumber: call.callbackNumber ?? toCallerNumber(str(tc.args.callback_number)),
       serviceAddress: call.serviceAddress ?? str(tc.args.address),
     };
     await store.updateCall(call.id, {
@@ -392,6 +489,8 @@ export class CallService {
         s4d_call_id: call.id,
         s4d_client_id: client.id,
       },
+      resultUrl: this.url('/twilio/ai-result'),
+      maxCallSeconds: this.d.settings.limits.maxCallMinutes * 60,
     });
   }
 
@@ -419,7 +518,7 @@ export class CallService {
   }
 
   async handleAnswered(callId: string, r: CallResult): Promise<void> {
-    const { store, messenger, settings, log, calendar } = this.d;
+    const { store, log, calendar } = this.d;
     const now = this.now();
     if (!(await store.claimOutcome(callId, 'ai_answered', now))) return;
     const before = await store.getCall(callId);
@@ -433,7 +532,7 @@ export class CallService {
       stage: 'ended',
       endedAt: before.endedAt ?? now,
       callerName: r.callerName ?? before.callerName,
-      callbackNumber: toE164(r.callbackNumber) ?? before.callbackNumber ?? before.callerNumber,
+      callbackNumber: toCallerNumber(r.callbackNumber) ?? before.callbackNumber ?? before.callerNumber,
       serviceAddress: r.serviceAddress ?? before.serviceAddress,
       need: r.need ?? before.need ?? firstSentence(r.summary ?? before.summary),
       preferredTime: r.preferredTime ?? before.preferredTime,
@@ -466,17 +565,14 @@ export class CallService {
     if (urgency.level !== 'none') {
       await this.sendUrgentAlert(client, call, urgency.reason ?? 'Urgent call', urgency.level === 'safety');
     }
-    if (await store.claim(callId, 'ownerNotifiedAt', now)) {
-      await messenger.textOwner(client, ownerAnsweredSms(client, call, settings.publicBaseUrl));
-      await messenger.emailOwner(client, ownerEmail(client, call, settings.publicBaseUrl));
-    }
+    await this.tellOwnerAnswered(client, call);
     if (calendar.enabled && client.booking.googleCalendar.enabled && call.preferredTime) {
       await calendar.addTentativeRequest(client, call).catch((e) => log.error('calendar_failed', { error: String(e) }));
     }
   }
 
   async handleMissed(callId: string, reason: MissedReason, r?: CallResult): Promise<void> {
-    const { store, messenger, settings, log } = this.d;
+    const { store, messenger, log } = this.d;
     const now = this.now();
     if (!(await store.claimOutcome(callId, 'missed', now))) return;
     const before = await store.getCall(callId);
@@ -508,11 +604,16 @@ export class CallService {
     let textBack: TextBackResult;
     if (!client.textBack.enabled) textBack = 'disabled';
     else if (!call.callerNumber) textBack = 'hidden_number';
+    else if (!toE164(call.callerNumber)) textBack = 'foreign_number';
     else if (await messenger.isOptedOut(client.id, call.callerNumber)) textBack = 'opted_out';
     else {
       const last = await store.lastTextbackTo(client.id, call.callerNumber);
-      const cooldownMs = TEXTBACK_COOLDOWN_HOURS * 3_600_000;
+      const cooldownMs = TEXTBACK_COOLDOWN_HOURS * HOUR_MS;
       if (last && this.d.clock.now().getTime() - new Date(last.createdAt).getTime() < cooldownMs) textBack = 'recently_texted';
+      else if (await this.textBackLimitReached(client)) {
+        textBack = 'limit_reached';
+        await this.alertLimit(client, 'texts');
+      }
       else if (!(await store.claim(callId, 'textbackSentAt', now))) textBack = 'sent';
       else {
         const out = await messenger.textCaller(client, call.callerNumber, textBackMessage(client), 'textback', { call });
@@ -526,10 +627,24 @@ export class CallService {
     }
 
     // 3) Tell the owner.
-    if (await store.claim(callId, 'ownerNotifiedAt', now)) {
-      await messenger.textOwner(client, ownerMissedSms(client, call, settings.publicBaseUrl, textBack));
-      await messenger.emailOwner(client, ownerEmail(client, call, settings.publicBaseUrl, textBack));
-    }
+    await this.tellOwnerMissed(client, call, textBack);
+  }
+
+  private async tellOwnerMissed(client: ClientConfig, call: CallRecord, textBack: TextBackResult): Promise<void> {
+    const { store, messenger, settings } = this.d;
+    // In a flood of hang-ups, stop alerting one by one. Emergencies always get through (sendUrgentAlert).
+    const alerted = await store.countCalls({ clientId: client.id, sinceIso: this.since(HOUR_MS), kind: 'missed_and_alerted' });
+    if (!(await store.claim(call.id, 'ownerNotifiedAt', this.now()))) return;
+    if (alerted >= settings.limits.missedAlertsPerHour) return this.alertLimit(client, 'alerts');
+    await messenger.textOwner(client, ownerMissedSms(client, call, settings.publicBaseUrl, textBack));
+    await messenger.emailOwner(client, ownerEmail(client, call, settings.publicBaseUrl, textBack));
+  }
+
+  private async tellOwnerAnswered(client: ClientConfig, call: CallRecord): Promise<void> {
+    const { store, messenger, settings } = this.d;
+    if (!(await store.claim(call.id, 'ownerNotifiedAt', this.now()))) return;
+    await messenger.textOwner(client, ownerAnsweredSms(client, call, settings.publicBaseUrl));
+    await messenger.emailOwner(client, ownerEmail(client, call, settings.publicBaseUrl));
   }
 
   /**
@@ -562,7 +677,7 @@ export class CallService {
   async inboundSms(p: { from: string; to: string; body: string; messageSid: string }): Promise<void> {
     const { clients, store, messenger, clock, log, leads, reviews } = this.d;
     const client = clients.byTwilioNumber(p.to);
-    const from = toE164(p.from);
+    const from = toCallerNumber(p.from);
     if (!client || !from) return;
     const body = p.body.trim().slice(0, 1600);
 
@@ -600,6 +715,9 @@ export class CallService {
         inboundJustReceived: true,
         isOptOutConfirmation: true,
       });
+      // "Dont text me, just call me, my kitchen is flooding": no more texts, but the owner must still hear it.
+      const danger = detectUrgency(body, { month: localParts(clock.now(), client.timeZone).month, ...client.urgent });
+      if (danger.level !== 'none' || asksForACall(body)) await this.forwardToOwner(client, recentCall, from, body, null, danger, true);
       return;
     }
     if (keyword === 'help') {
@@ -621,8 +739,22 @@ export class CallService {
     if (urgency.level === 'safety') {
       await messenger.textCaller(client, from, safetyText(client), 'safety', { call: recentCall, inboundJustReceived: true });
     }
+    await this.forwardToOwner(client, recentCall, from, body, openLead, urgency);
+  }
+
+  /** Passes a caller's text on to the owner, as URGENT when it sounds like an emergency. */
+  private async forwardToOwner(
+    client: ClientConfig,
+    recentCall: CallRecord | null,
+    from: string,
+    body: string,
+    openLead: LeadRecord | null,
+    urgency: UrgencyResult,
+    noTexts = false,
+  ): Promise<void> {
+    const { store, messenger } = this.d;
     const urgent = urgency.level !== 'none';
-    const forward = ownerForwardSms(client, recentCall, from, body, openLead);
+    const forward = ownerForwardSms(client, recentCall, from, body, openLead, noTexts);
     const sms = urgent ? `URGENT - ${forward}` : forward;
     const sent = await messenger.textOwner(client, sms, { urgent });
     // Didn't reach the owner's cell (e.g. texting registration still pending): email it now instead.
@@ -726,28 +858,76 @@ export class CallService {
 
   /** Everything the 5-minute job does: tidy up calls, then send add-on messages that have come due. */
   async everyFiveMinutes(): Promise<void> {
-    await this.sweep();
-    await this.d.reviews.processDue();
-    await this.d.leads.processDue();
+    const { messenger, clients, reviews, leads, log } = this.d;
+    const jobs: Array<[string, () => Promise<unknown>]> = [
+      ['sweep', () => this.sweep()],
+      ['lost_alerts', () => this.retryLostAlerts()],
+      ['owner_emails', () => messenger.retryOwnerEmails((id) => clients.get(id))],
+      ['reviews', () => reviews.processDue()],
+      ['leads', () => leads.processDue()],
+    ];
+    // One job failing (or one bad record in it) must never stop the others.
+    for (const [job, work] of jobs) {
+      try {
+        await work();
+      } catch (e) {
+        log.error('scheduled_job_failed', { job, error: String(e) });
+      }
+    }
+  }
+
+  /** Calls whose owner alert never went out because something failed halfway: send it now, late but not lost. */
+  private async retryLostAlerts(): Promise<void> {
+    const { store, clients, log } = this.d;
+    for (const call of await store.listUnalertedCalls(this.since(ALERT_RETRY_HOURS * HOUR_MS), this.since(5 * 60_000))) {
+      const client = clients.get(call.clientId);
+      if (!client) continue;
+      try {
+        log.warn('alert_was_lost_retrying', { client_id: client.id, call_id: call.id });
+        if (call.urgency !== 'none') await this.sendUrgentAlert(client, call, call.urgentReason ?? 'Urgent call', call.urgency === 'safety');
+        if (call.outcome === 'missed') await this.tellOwnerMissed(client, call, await this.textBackOnRecord(client, call));
+        else if (call.outcome === 'ai_answered') await this.tellOwnerAnswered(client, call);
+      } catch (e) {
+        log.error('alert_retry_failed', { call_id: call.id, error: String(e) });
+      }
+    }
+  }
+
+  /** What happened to a call's text-back, worked out afterwards from the saved messages. */
+  private async textBackOnRecord(client: ClientConfig, call: CallRecord): Promise<TextBackResult> {
+    if (!client.textBack.enabled) return 'disabled';
+    if (!call.callerNumber) return 'hidden_number';
+    if (!toE164(call.callerNumber)) return 'foreign_number';
+    const texts = (await this.d.store.listMessagesForCall(call.id)).filter((m) => m.direction === 'out' && m.purpose === 'textback');
+    return texts.some((m) => !/^(failed|undelivered|not sent)/.test(m.delivery)) ? 'sent' : 'failed';
   }
 
   async sweep(): Promise<{ resolved: number; deleted: number }> {
     const { store, clock, settings, log } = this.d;
     const cutoff = new Date(clock.now().getTime() - UNRESOLVED_AFTER_MINUTES * 60_000).toISOString();
     const stuck = await store.listUnresolvedCalls(cutoff);
+    let resolved = 0;
     for (const call of stuck) {
-      if (call.stage === 'owner_answered') await store.claimOutcome(call.id, 'owner_answered', this.now());
-      else if (call.aiConnectedAt) {
-        // The AI took the call but never sent its final report. Use whatever we have.
-        if (callerWordCount(call.transcript) >= MIN_CALLER_WORDS) {
-          await this.handleAnswered(call.id, { ...resultFromRecord(call) });
-        } else await this.handleMissed(call.id, 'no_ai_result');
-      } else await this.handleMissed(call.id, 'hung_up_early');
+      try {
+        await this.resolveStuckCall(call);
+        resolved++;
+      } catch (e) {
+        log.error('sweep_call_failed', { call_id: call.id, error: String(e) });
+      }
     }
     const retentionCutoff = new Date(clock.now().getTime() - settings.retentionDays * 86_400_000).toISOString();
     const deleted = await store.deleteOlderThan(retentionCutoff);
-    if (stuck.length || deleted) log.info('sweep', { resolved: stuck.length, deleted });
-    return { resolved: stuck.length, deleted };
+    if (stuck.length || deleted) log.info('sweep', { resolved, deleted });
+    return { resolved, deleted };
+  }
+
+  private async resolveStuckCall(call: CallRecord): Promise<void> {
+    if (call.stage === 'owner_answered') await this.d.store.claimOutcome(call.id, 'owner_answered', this.now());
+    else if (call.aiConnectedAt) {
+      // The AI took the call but never sent its final report. Use whatever we have.
+      if (callerWordCount(call.transcript) >= MIN_CALLER_WORDS) await this.handleAnswered(call.id, resultFromRecord(call));
+      else await this.handleMissed(call.id, 'no_ai_result');
+    } else await this.handleMissed(call.id, 'hung_up_early');
   }
 }
 

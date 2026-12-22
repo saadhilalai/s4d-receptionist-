@@ -11,6 +11,7 @@ import {
   applyExtraction,
   asRecord,
   asString,
+  CONNECT_TIMEOUT_MS,
   type ConnectContext,
   type ConnectResult,
   emptyResult,
@@ -37,6 +38,7 @@ export class ElevenLabsAdapter implements VoiceAdapter {
     if (!agentId) throw new Error('ELEVENLABS_AGENT_ID is not set');
     const res = await this.fetchImpl(`${API}/v1/convai/twilio/register-call`, {
       method: 'POST',
+      signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
       headers: { 'xi-api-key': this.opts.apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         agent_id: agentId,

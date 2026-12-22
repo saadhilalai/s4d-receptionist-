@@ -13,6 +13,7 @@ import { timingSafeEqual } from '../../lib/crypto';
 import { twiml } from '../../lib/xml';
 import type { TranscriptTurn } from '../../store/types';
 import {
+  AI_RING_SECONDS,
   applyExtraction,
   asRecord,
   asString,
@@ -37,7 +38,9 @@ export class VapiAdapter implements VoiceAdapter {
     if (!this.opts.sipUri) throw new Error('VAPI_SIP_URI is not set');
     const sep = this.opts.sipUri.includes('?') ? '&' : '?';
     const uri = `${this.opts.sipUri}${sep}X-S4D-Call-Id=${encodeURIComponent(ctx.call.id)}&X-S4D-Client-Id=${encodeURIComponent(ctx.client.id)}`;
-    return { twiml: twiml.response(twiml.dialSip(uri)), providerCallId: null };
+    return { twiml: twiml.response(
+        twiml.dialSip(uri, { action: ctx.resultUrl, timeout: AI_RING_SECONDS, timeLimit: ctx.maxCallSeconds }),
+      ), providerCallId: null };
   }
 
   signatureRequired(): boolean {

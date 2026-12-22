@@ -14,6 +14,7 @@ import type {
   LeadStatus,
   MessageRecord,
   NewMessage,
+  QueuedOwnerEmail,
   ReviewPatch,
   ReviewRequest,
   Store,
@@ -362,6 +363,68 @@ export class D1Store implements Store {
     return (res.results ?? []).map(rowToCall);
   }
 
+  async listUnalertedCalls(sinceIso: string, beforeIso: string): Promise<CallRecord[]> {
+    const rows = await this.rows(
+      `SELECT * FROM calls WHERE started_at >= ? AND updated_at < ?
+         AND COALESCE(missed_reason, '') != 'client_paused' AND COALESCE(outcome, '') != 'owner_answered'
+         AND ((outcome IS NOT NULL AND owner_notified_at IS NULL) OR (urgency != 'none' AND urgent_notified_at IS NULL))
+       ORDER BY started_at ASC LIMIT 100`,
+      sinceIso,
+      beforeIso,
+    );
+    return rows.map(rowToCall);
+  }
+
+  async countCalls(f: Parameters<Store['countCalls']>[0]): Promise<number> {
+    const kind = f.kind === 'answered_by_ai' ? 'ai_connected_at IS NOT NULL' : "outcome = 'missed' AND owner_notified_at IS NOT NULL";
+    const args: unknown[] = [f.clientId, f.sinceIso];
+    let who = '';
+    if (f.callerNumber === null) who = ' AND caller_number IS NULL';
+    else if (f.callerNumber !== undefined) {
+      who = ' AND caller_number = ?';
+      args.push(f.callerNumber);
+    }
+    const rows = await this.rows(`SELECT COUNT(*) AS n FROM calls WHERE client_id = ? AND started_at >= ? AND ${kind}${who}`, ...args);
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async countTextbacks(clientId: string, sinceIso: string): Promise<number> {
+    const rows = await this.rows(
+      "SELECT COUNT(*) AS n FROM messages WHERE client_id = ? AND purpose = 'textback' AND direction = 'out' AND created_at >= ?",
+      clientId,
+      sinceIso,
+    );
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async claimOnce(key: string, nowIso: string): Promise<boolean> {
+    const res = await this.db.prepare('INSERT OR IGNORE INTO once_keys (key, created_at) VALUES (?, ?)').bind(key, nowIso).run();
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async queueOwnerEmail(e: QueuedOwnerEmail): Promise<void> {
+    await this.db
+      .prepare('INSERT INTO owner_email_queue (id, client_id, subject, body_text, body_html, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(e.id, e.clientId, e.subject, e.text, e.html, e.createdAt)
+      .run();
+  }
+
+  async listQueuedOwnerEmails(limit: number): Promise<QueuedOwnerEmail[]> {
+    const rows = await this.rows('SELECT * FROM owner_email_queue ORDER BY created_at ASC LIMIT ?', limit);
+    return rows.map((r) => ({
+      id: String(r.id),
+      clientId: String(r.client_id),
+      subject: String(r.subject),
+      text: String(r.body_text),
+      html: String(r.body_html),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  async deleteQueuedOwnerEmail(id: string): Promise<void> {
+    await this.db.prepare('DELETE FROM owner_email_queue WHERE id = ?').bind(id).run();
+  }
+
   async addMessage(m: NewMessage): Promise<void> {
     await this.db
       .prepare(
@@ -667,6 +730,8 @@ export class D1Store implements Store {
       .run();
     await this.db.prepare('DELETE FROM review_requests WHERE created_at < ?').bind(cutoffIso).run();
     await this.db.prepare('DELETE FROM leads WHERE created_at < ?').bind(cutoffIso).run();
+    await this.db.prepare('DELETE FROM owner_email_queue WHERE created_at < ?').bind(cutoffIso).run();
+    await this.db.prepare('DELETE FROM once_keys WHERE created_at < ?').bind(cutoffIso).run();
     const res = await this.db.prepare('DELETE FROM calls WHERE started_at < ?').bind(cutoffIso).run();
     return res.meta.changes ?? 0;
   }

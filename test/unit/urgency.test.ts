@@ -21,6 +21,21 @@ describe('detectUrgency: safety hazards (tell caller to call 911)', () => {
     expect(detectUrgency(text, JULY).level).toBe('safety');
   });
 
+  it.each([
+    // "I don't know" is not "no".
+    'I dont know I smell gas in the house', 'no its not fine theres smoke', 'I dont feel safe there is smoke', 'Im not sure but I smell gas',
+    // Other ways to say gas.
+    'there is a strong gas odor', 'It smells of gas in the kitchen', 'We smell some gas', 'I smell something like gas', 'I think its a propane leak',
+    'They hit a gas line in the yard', 'the gas line broke', 'I can hear gas hissing', 'huele mucho a gas', 'hay un olor a gas',
+    // Fire, explosions, electricity.
+    'my house is burning', 'the kitchen is burning', 'the water heater exploded', 'the outlet is smoking', 'the panel caught fire',
+    'my breaker box is sizzling', 'someone got electrocuted', 'hay fuego', 'se esta quemando',
+    // Carbon monoxide.
+    'theres carbon monoxide', 'my CO2 detector is going off', 'CO alarm keeps beeping', 'the CO detector wont stop beeping',
+  ])('"%s" is a safety hazard, however they say it', (text) => {
+    expect(detectUrgency(text, JULY).level).toBe('safety');
+  });
+
   it('gives a readable reason', () => {
     expect(detectUrgency('I smell gas', JULY).reasons).toContain('Gas smell / gas leak');
   });
@@ -81,6 +96,14 @@ describe('detectUrgency: avoids obvious false alarms', () => {
     'no water leak, just a noisy unit',
   ])('"%s" is not urgent', (text) => {
     expect(detectUrgency(text, JULY).level).toBe('none');
+  });
+
+  it.each([
+    'there is no gas smell', 'no smoke or fire', 'I dont smell gas', 'I dont see any smoke or fire', 'I dont think its a gas leak', 'no huele a gas',
+    'just need a gas water heater quote', 'I have a gas furnace that needs a tune up', 'my gas line needs an inspection for the permit',
+    'I live by the fire station', 'can you service my fire pit', 'the pilot light will not fire up',
+  ])('"%s" is not danger to people', (text) => {
+    expect(detectUrgency(text, JULY).level).not.toBe('safety');
   });
 
   it('negation does not leak across sentences', () => {

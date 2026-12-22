@@ -8,6 +8,7 @@ export type MissedReason =
   | 'hung_up_early' // caller hung up before giving any details
   | 'ai_unavailable' // the AI company could not take the call
   | 'no_ai_result' // the AI never sent us a result for the call
+  | 'call_limit' // too many calls at once: a spending limit was reached, so the AI did not answer
   | 'client_paused';
 
 export const CALL_STATUSES: CallStatus[] = ['new', 'called_back', 'booked'];
@@ -156,6 +157,16 @@ export interface LeadRecord {
 
 export type LeadPatch = Partial<Omit<LeadRecord, 'id' | 'clientId' | 'ref' | 'source' | 'createdAt' | 'updatedAt' | 'touches'>>;
 
+/** An email to a business owner that failed to send and is waiting for another try. */
+export interface QueuedOwnerEmail {
+  id: string;
+  clientId: string;
+  subject: string;
+  text: string;
+  html: string;
+  createdAt: string;
+}
+
 export interface CallFilter {
   clientIds?: string[];
   outcome?: CallOutcome | 'any';
@@ -183,6 +194,19 @@ export interface Store {
   claim(id: string, field: ClaimField, nowIso: string): Promise<boolean>;
   /** Calls started before the cutoff that still have no outcome (lost webhooks, AI never reported back). */
   listUnresolvedCalls(startedBeforeIso: string): Promise<CallRecord[]>;
+  /** Finished or urgent calls the owner was never told about (something failed halfway), quiet since `beforeIso`. */
+  listUnalertedCalls(sinceIso: string, beforeIso: string): Promise<CallRecord[]>;
+  /** How many of one client's calls since `sinceIso` fit. `callerNumber: null` counts hidden numbers. */
+  countCalls(f: { clientId: string; sinceIso: string; kind: 'answered_by_ai' | 'missed_and_alerted'; callerNumber?: string | null }): Promise<number>;
+  countTextbacks(clientId: string, sinceIso: string): Promise<number>;
+
+  /** True the first time only. */
+  claimOnce(key: string, nowIso: string): Promise<boolean>;
+
+  queueOwnerEmail(e: QueuedOwnerEmail): Promise<void>;
+  /** Oldest first. */
+  listQueuedOwnerEmails(limit: number): Promise<QueuedOwnerEmail[]>;
+  deleteQueuedOwnerEmail(id: string): Promise<void>;
 
   addMessage(m: NewMessage): Promise<void>;
   listMessagesForCall(callId: string): Promise<MessageRecord[]>;

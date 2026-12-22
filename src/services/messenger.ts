@@ -24,6 +24,8 @@ import { type Clock, withinTextHours } from '../lib/time';
 import type { CallRecord, LeadRecord, NewMessage, ReviewRequest, Store } from '../store/types';
 
 export const CALLER_CONTACT_WINDOW_DAYS = 30;
+/** Keep trying to deliver a failed owner email for this long. */
+export const OWNER_EMAIL_RETRY_HOURS = 24;
 
 export type CallerTextPurpose = 'textback' | 'reply' | 'safety' | 'keyword_reply';
 
@@ -270,14 +272,61 @@ export class Messenger {
     return first ?? { ok: false, reason: 'invalid_number' };
   }
 
+  /**
+   * Email the business owner. If the email company is down, the email waits in the database and the
+   * 5-minute job tries again (see retryOwnerEmails), so an alert is late instead of lost.
+   */
   async emailOwner(client: ClientConfig, email: Email): Promise<boolean> {
+    const { store, clock, log } = this.deps;
     try {
       await this.deps.email.send({ to: client.owner.email, ...email });
       return true;
     } catch (e) {
-      this.deps.log.error('owner_email_failed', { client_id: client.id, error: String(e) });
-      return false;
+      log.error('owner_email_failed', { client_id: client.id, error: String(e) });
     }
+    try {
+      await store.queueOwnerEmail({
+        id: newId(),
+        clientId: client.id,
+        subject: email.subject,
+        text: email.text,
+        html: email.html,
+        createdAt: clock.now().toISOString(),
+      });
+    } catch (e) {
+      log.error('owner_email_lost', { client_id: client.id, error: String(e) });
+    }
+    return false;
+  }
+
+  /** Tries the waiting owner emails again. Stops at the first failure: the email company is still down. */
+  async retryOwnerEmails(clientFor: (id: string) => ClientConfig | undefined): Promise<number> {
+    const { store, clock, log } = this.deps;
+    const oldest = clock.now().getTime() - OWNER_EMAIL_RETRY_HOURS * 3_600_000;
+    let sent = 0;
+    for (const e of await store.listQueuedOwnerEmails(20)) {
+      const client = clientFor(e.clientId);
+      if (!client || new Date(e.createdAt).getTime() < oldest) {
+        log.error('owner_email_given_up', { client_id: e.clientId, subject: e.subject });
+        await store.deleteQueuedOwnerEmail(e.id);
+        continue;
+      }
+      try {
+        await this.deps.email.send({ to: client.owner.email, subject: e.subject, text: e.text, html: e.html });
+      } catch (err) {
+        log.error('owner_email_retry_failed', { client_id: e.clientId, error: String(err) });
+        break;
+      }
+      await store.deleteQueuedOwnerEmail(e.id);
+      sent++;
+    }
+    return sent;
+  }
+
+  /** Email S4D itself (e.g. a client hit a spending limit). Does nothing when no address is set. */
+  async emailStaff(to: string, email: Email): Promise<void> {
+    if (!to) return;
+    await this.deps.email.send({ to, ...email }).catch((e) => this.deps.log.error('staff_email_failed', { error: String(e) }));
   }
 
   /** True when texts really go out. In "log" mode (test mode, or SMS_MODE=log) they're only recorded. */

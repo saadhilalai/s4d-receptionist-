@@ -107,6 +107,8 @@ export class Simulator {
         TEST_MODE: 'true',
         PUBLIC_BASE_URL: 'https://nmaj.example.test',
         DASHBOARD_PASSWORD: 'demo-password-123',
+        // The simulator pretends to be a deployed app, so it needs its own login secret like a real one does.
+        DASHBOARD_SESSION_SECRET: 'simulator-only-session-secret-0123456789',
         LEADS_EMAIL_DOMAIN: 'leads.nmaj.example.test',
         ...opts.env,
       },

@@ -12,11 +12,13 @@ import { hmacSha256Hex, timingSafeEqual } from '../../lib/crypto';
 import { twiml } from '../../lib/xml';
 import type { TranscriptTurn } from '../../store/types';
 import {
+  AI_RING_SECONDS,
   applyExtraction,
   asRecord,
   asString,
   type CallRef,
   type CallResult,
+  CONNECT_TIMEOUT_MS,
   type ConnectContext,
   type ConnectResult,
   emptyResult,
@@ -44,6 +46,7 @@ export class RetellAdapter implements VoiceAdapter {
     if (!agentId) throw new Error('RETELL_AGENT_ID is not set');
     const res = await this.fetchImpl(`${API}/v2/register-phone-call`, {
       method: 'POST',
+      signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
       headers: { Authorization: `Bearer ${this.opts.apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         agent_id: agentId,
@@ -59,7 +62,13 @@ export class RetellAdapter implements VoiceAdapter {
     if (!res.ok || !callId) throw new Error(`Retell register-phone-call failed (${res.status})`);
     return {
       providerCallId: callId,
-      twiml: twiml.response(twiml.dialSip(`sip:${callId}@${RETELL_SIP_HOST}`)),
+      twiml: twiml.response(
+        twiml.dialSip(`sip:${callId}@${RETELL_SIP_HOST}`, {
+          action: ctx.resultUrl,
+          timeout: AI_RING_SECONDS,
+          timeLimit: ctx.maxCallSeconds,
+        }),
+      ),
     };
   }
 
